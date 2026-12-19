@@ -1,0 +1,1255 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using UnityEngine;
+
+namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIVibecodedThisPlugin
+{
+    /// <summary>An infinite or finite plane: the floor, or one of the Plane Collider plugin's.</summary>
+    internal struct GooPlane
+    {
+        public Vector3 Point, Normal, AxisA, AxisB;
+        public float Strength, HalfA, HalfB;
+        public bool Infinite, TwoSided;
+        /// <summary>The plugin's own floor (each source has it on or off); otherwise a Plane Collider plane.</summary>
+        public bool Floor;
+
+        public float Distance(Vector3 p)
+        {
+            var o = p - Point;
+            if (!Infinite && (Mathf.Abs(Vector3.Dot(o, AxisA)) > HalfA || Mathf.Abs(Vector3.Dot(o, AxisB)) > HalfB))
+                return float.MaxValue;
+            return Vector3.Dot(o, Normal);
+        }
+    }
+
+    /// <summary>Where something lies on a surface, so that it follows it.</summary>
+    internal struct Anchor
+    {
+        public Vector3 P, N;         // rigid item: point in its own unscaled space, and normal. Skinned: P = weights of the three vertices
+        public int A, B, C;          // skinned: the vertices of the triangle (of the full mesh)
+    }
+
+    internal struct GooHit
+    {
+        public int Surf;             // index in SkinSet.Meshes, -1 = a plane
+        public int Plane;            // -1 = none
+        public Anchor At;
+        public Vector3 Point, Normal;
+        public float Dist;           // signed: below 0 = behind the surface
+    }
+
+    /// <summary>
+    /// The collision shape of a mesh: few triangles in a grid of small cells, searched from the point outwards.
+    ///
+    /// Positions have the item's scale in them but not its place, so one shape serves wherever the item goes.
+    /// </summary>
+    internal class ColliderShape
+    {
+        public Vector3[] V;
+        public int[] T;              // indices into V
+        public int[] Orig;           // V index -> vertex of the full mesh
+        public Vector3 Min, Max;
+        private float _cell, _inv;
+        private int _nx, _ny, _nz;
+        private int[] _start, _ref;
+        // a box tree instead of the grid, for shapes that deform: its boxes are refitted, never rebuilt
+        private Vector3[] _bmin, _bmax;
+        private int[] _left, _count, _treeT;        // inner: first child; leaf: first triangle and how many
+        private int _nodes;
+        public bool Tree;
+
+        private byte[] _gap;         // how many cells from here to the nearest one with triangles in it
+
+        private const int MaxGap = 6;
+
+        public int Triangles => T.Length / 3;
+
+        // ------------------------------------------------------------------ making it (on any thread)
+
+        /// <summary>Merges points that are close together until few enough triangles are left; 0 = as it is.</summary>
+        public static ColliderShape Make(Vector3[] v, Vector3[] n, int[] t, int most, bool tree)
+        {
+            var s = new ColliderShape();
+            int[] keep = null, tri = t;
+            if (most > 0 && t.Length / 3 > most)
+            {
+                Vector3 lo, hi;
+                Box(v, out lo, out hi);
+                float size = Mathf.Max(hi.x - lo.x, Mathf.Max(hi.y - lo.y, hi.z - lo.z));
+                float c = Mathf.Max(0.0015f, size / 400f);
+                for (int it = 0; it < 24; it++)
+                {
+                    tri = Cluster(v, n, t, c, lo, out keep);
+                    if (tri.Length / 3 <= most) break;
+                    c *= 1.25f;
+                }
+            }
+            // only the points still used
+            var map = new Dictionary<int, int>();
+            var pos = new List<Vector3>();
+            var orig = new List<int>();
+            s.T = new int[tri.Length];
+            for (int i = 0; i < tri.Length; i++)
+            {
+                int k;
+                if (!map.TryGetValue(tri[i], out k))
+                {
+                    map[tri[i]] = k = pos.Count;
+                    pos.Add(v[tri[i]]);
+                    orig.Add(tri[i]);
+                }
+                s.T[i] = k;
+            }
+            s.V = pos.ToArray();
+            s.Orig = orig.ToArray();
+            s.Tree = tree;
+            if (tree) s.MakeTree(); else s.Grid();
+            return s;
+        }
+
+        private static void Box(Vector3[] v, out Vector3 lo, out Vector3 hi)
+        {
+            lo = Vector3.one * 1e9f; hi = -lo;
+            for (int i = 0; i < v.Length; i++) { lo = Vector3.Min(lo, v[i]); hi = Vector3.Max(hi, v[i]); }
+        }
+
+        private struct Key : IEquatable<Key>
+        {
+            public int X, Y, Z, F;
+            public bool Equals(Key o) => X == o.X && Y == o.Y && Z == o.Z && F == o.F;
+            public override int GetHashCode() { unchecked { return (X * 73856093) ^ (Y * 19349663) ^ (Z * 83492791) ^ (F * 2654435); } }
+        }
+
+        private static int Group(List<Vector3> mid, List<int> num, List<Vector3> side, Vector3 n)
+        {
+            mid.Add(Vector3.zero); num.Add(0); side.Add(n);
+            return mid.Count - 1;
+        }
+
+        private static int[] Cluster(Vector3[] v, Vector3[] n, int[] t, float c, Vector3 lo, out int[] keep)
+        {
+            var sum = new Dictionary<Key, int>();
+            var of = new int[v.Length];
+            var mid = new List<Vector3>();
+            var num = new List<int>();
+            var side = new List<Vector3>();
+            bool hasN = n != null && n.Length == v.Length;
+            for (int i = 0; i < v.Length; i++)
+            {
+                Vector3 q = (v[i] - lo) / c;
+                var k = new Key { X = (int)q.x, Y = (int)q.y, Z = (int)q.z, F = 0 };
+                int id;
+                if (!sum.TryGetValue(k, out id)) { sum[k] = id = Group(mid, num, side, hasN ? n[i] : Vector3.zero); }
+                else if (hasN && Vector3.Dot(n[i], side[id]) < -0.2f)
+                {
+                    // the other side of a thin plate: not merged with this one
+                    k.F = 1;
+                    if (!sum.TryGetValue(k, out id)) { sum[k] = id = Group(mid, num, side, n[i]); }
+                }
+                of[i] = id;
+                mid[id] += v[i];
+                num[id]++;
+            }
+            // the real point nearest the middle stands for the group
+            keep = new int[mid.Count];
+            var best = new float[mid.Count];
+            for (int i = 0; i < best.Length; i++) best[i] = float.MaxValue;
+            for (int i = 0; i < v.Length; i++)
+            {
+                int id = of[i];
+                float d = (v[i] - mid[id] / num[id]).sqrMagnitude;
+                if (d < best[id]) { best[id] = d; keep[id] = i; }
+            }
+            var res = new List<int>();
+            for (int i = 0; i + 2 < t.Length; i += 3)
+            {
+                int a = keep[of[t[i]]], b = keep[of[t[i + 1]]], d = keep[of[t[i + 2]]];
+                if (a == b || b == d || a == d) continue;
+                res.Add(a); res.Add(b); res.Add(d);
+            }
+            return res.ToArray();
+        }
+
+        private static int Fl(float f) { int i = (int)f; return f < i ? i - 1 : i; }
+
+        /// <summary>Sorts the triangles into cells. For a skinned item again after each bake.</summary>
+        public void Grid()
+        {
+            Box(V, out Min, out Max);
+            Vector3 d = Max - Min;
+            float size = Mathf.Max(d.x, Mathf.Max(d.y, d.z));
+            int tris = Mathf.Max(1, T.Length / 3);
+            // about as wide as a triangle, never finer than 4 mm or more than a hundred or so cells across
+            float area = 2f * (d.x * d.y + d.y * d.z + d.z * d.x);
+            _cell = Mathf.Clamp(1.4f * Mathf.Sqrt(area / tris), Mathf.Max(0.004f, size / 110f), Mathf.Max(0.012f, size / 4f));
+            while (true)
+            {
+                _nx = (int)(d.x / _cell) + 1; _ny = (int)(d.y / _cell) + 1; _nz = (int)(d.z / _cell) + 1;
+                if ((long)_nx * _ny * _nz <= 600000) break;
+                _cell *= 1.2f;
+            }
+            _inv = 1f / _cell;
+            int cells = _nx * _ny * _nz;
+            if (_start == null || _start.Length != cells + 1) _start = new int[cells + 1]; else Array.Clear(_start, 0, cells + 1);
+            if (_gap == null || _gap.Length != cells) _gap = new byte[cells];
+            int total = 0;
+            for (int pass = 0; pass < 2; pass++)
+            {
+                if (pass == 1)
+                {
+                    for (int i = 0; i < cells; i++) _start[i + 1] += _start[i];
+                    total = _start[cells];
+                    if (_ref == null || _ref.Length < total) _ref = new int[total + total / 4 + 16];
+                }
+                for (int k = T.Length - 3; k >= 0; k -= 3)
+                {
+                    Vector3 a = V[T[k]] - Min, b = V[T[k + 1]] - Min, c = V[T[k + 2]] - Min;
+                    int x0 = Cl(Mathf.Min(a.x, Mathf.Min(b.x, c.x)), _nx), x1 = Cl(Mathf.Max(a.x, Mathf.Max(b.x, c.x)), _nx);
+                    int y0 = Cl(Mathf.Min(a.y, Mathf.Min(b.y, c.y)), _ny), y1 = Cl(Mathf.Max(a.y, Mathf.Max(b.y, c.y)), _ny);
+                    int z0 = Cl(Mathf.Min(a.z, Mathf.Min(b.z, c.z)), _nz), z1 = Cl(Mathf.Max(a.z, Mathf.Max(b.z, c.z)), _nz);
+                    bool wide = x1 - x0 > 1 || y1 - y0 > 1 || z1 - z0 > 1;
+                    Vector3 pn = Vector3.zero;
+                    float pr = 0f;
+                    if (wide)
+                    {
+                        // a big slanted triangle: only the cells its plane goes through
+                        pn = Vector3.Cross((b - a) * 100f, (c - a) * 100f).normalized;
+                        pr = 0.5f * _cell * (Mathf.Abs(pn.x) + Mathf.Abs(pn.y) + Mathf.Abs(pn.z)) + 1e-5f;
+                    }
+                    for (int z = z0; z <= z1; z++)
+                    for (int y = y0; y <= y1; y++)
+                    for (int x = x0; x <= x1; x++)
+                    {
+                        if (wide && Mathf.Abs(Vector3.Dot(new Vector3(x + 0.5f, y + 0.5f, z + 0.5f) * _cell - a, pn)) > pr) continue;
+                        int i = (z * _ny + y) * _nx + x;
+                        if (pass == 0) _start[i + 1]++;
+                        else _ref[--End(i)] = k;
+                    }
+                }
+                if (pass == 0) { _cursor = _cursor != null && _cursor.Length >= cells ? _cursor : new int[cells]; _primed = false; }
+            }
+            Gaps(cells);
+        }
+
+        private int[] _cursor;
+        private bool _primed;
+
+        private ref int End(int i)
+        {
+            if (!_primed)
+            {
+                int cells = _nx * _ny * _nz;
+                Array.Copy(_start, 1, _cursor, 0, cells);
+                _primed = true;
+            }
+            return ref _cursor[i];
+        }
+
+        private int Cl(float f, int n) { int i = (int)(f * _inv); return i < 0 ? 0 : i >= n ? n - 1 : i; }
+
+        private void Gaps(int cells)
+        {
+            for (int i = 0; i < cells; i++) _gap[i] = _start[i + 1] > _start[i] ? (byte)0 : (byte)MaxGap;
+            // two sweeps of a chamfer transform: a count of cells, never more than the real one
+            for (int z = 0; z < _nz; z++) for (int y = 0; y < _ny; y++) for (int x = 0; x < _nx; x++) Relax(x, y, z, 1);
+            for (int z = _nz - 1; z >= 0; z--) for (int y = _ny - 1; y >= 0; y--) for (int x = _nx - 1; x >= 0; x--) Relax(x, y, z, -1);
+        }
+
+        private void Relax(int x, int y, int z, int s)
+        {
+            int i = (z * _ny + y) * _nx + x, g = _gap[i];
+            if (g == 0) return;
+            for (int k = 0; k < 13; k++)
+            {
+                int dx = Near[k * 3] * -s, dy = Near[k * 3 + 1] * -s, dz = Near[k * 3 + 2] * -s;
+                int a = x + dx, b = y + dy, c = z + dz;
+                if (a < 0 || b < 0 || c < 0 || a >= _nx || b >= _ny || c >= _nz) continue;
+                int v = _gap[(c * _ny + b) * _nx + a] + 1;
+                if (v < g) g = v;
+            }
+            _gap[i] = (byte)g;
+        }
+
+        // the 13 neighbours that come later in x, y, z order
+        private static readonly int[] Near = { 1, 0, 0, -1, 1, 0, 0, 1, 0, 1, 1, 0, -1, -1, 1, 0, -1, 1, 1, -1, 1, -1, 0, 1, 0, 0, 1, 1, 0, 1, -1, 1, 1, 0, 1, 1, 1, 1, 1 };
+
+        private void MakeTree()
+        {
+            int n = T.Length / 3;
+            _treeT = new int[n];
+            var mid = new Vector3[n];
+            for (int i = 0; i < n; i++) { _treeT[i] = i * 3; mid[i] = (V[T[i * 3]] + V[T[i * 3 + 1]] + V[T[i * 3 + 2]]) / 3f; }
+            int most = Mathf.Max(2, 2 * n);
+            _left = new int[most]; _count = new int[most]; _bmin = new Vector3[most]; _bmax = new Vector3[most];
+            _nodes = 1;
+            Divide(0, 0, n, mid);
+            Refit();
+        }
+
+        // .NET 3.5 (KK) has no Comparer.Create
+        private sealed class ByAxis : IComparer<int>
+        {
+            public Vector3[] Mid; public int Ax;
+            public int Compare(int x, int y) => Mid[x / 3][Ax].CompareTo(Mid[y / 3][Ax]);
+        }
+        private readonly ByAxis _byAxis = new ByAxis();
+
+        private void Divide(int node, int from, int n, Vector3[] mid)
+        {
+            if (n <= 4) { _left[node] = from; _count[node] = n; return; }
+            Vector3 lo = Vector3.one * 1e9f, hi = -lo;
+            for (int i = from; i < from + n; i++) { Vector3 m = mid[_treeT[i] / 3]; lo = Vector3.Min(lo, m); hi = Vector3.Max(hi, m); }
+            Vector3 d = hi - lo;
+            int ax = d.x > d.y && d.x > d.z ? 0 : d.y > d.z ? 1 : 2;
+            _byAxis.Mid = mid; _byAxis.Ax = ax;
+            Array.Sort(_treeT, from, n, _byAxis);
+            int l = _nodes;
+            _nodes += 2;
+            _left[node] = l; _count[node] = 0;
+            Divide(l, from, n / 2, mid);
+            Divide(l + 1, from + n / 2, n - n / 2, mid);
+        }
+
+        /// <summary>The boxes after the points have moved. Children come after their parents, so backwards.</summary>
+        public void Refit()
+        {
+            for (int k = _nodes - 1; k >= 0; k--)
+            {
+                if (_count[k] == 0 && _nodes > 1)
+                {
+                    int l = _left[k];
+                    _bmin[k] = Vector3.Min(_bmin[l], _bmin[l + 1]);
+                    _bmax[k] = Vector3.Max(_bmax[l], _bmax[l + 1]);
+                    continue;
+                }
+                float ax = 1e9f, ay = 1e9f, az = 1e9f, bx = -1e9f, by = -1e9f, bz = -1e9f;
+                for (int i = _left[k]; i < _left[k] + _count[k]; i++)
+                    for (int c = 0; c < 3; c++)
+                    {
+                        Vector3 p = V[T[_treeT[i] + c]];
+                        if (p.x < ax) ax = p.x; if (p.x > bx) bx = p.x;
+                        if (p.y < ay) ay = p.y; if (p.y > by) by = p.y;
+                        if (p.z < az) az = p.z; if (p.z > bz) bz = p.z;
+                    }
+                _bmin[k] = new Vector3(ax, ay, az); _bmax[k] = new Vector3(bx, by, bz);
+            }
+            Min = _bmin[0]; Max = _bmax[0];
+        }
+
+        [ThreadStatic] private static int[] _stack;
+
+        private float BoxDist(int k, Vector3 p)
+        {
+            Vector3 a = _bmin[k], b = _bmax[k];
+            float x = p.x < a.x ? a.x - p.x : p.x > b.x ? p.x - b.x : 0f, y = p.y < a.y ? a.y - p.y : p.y > b.y ? p.y - b.y : 0f, z = p.z < a.z ? a.z - p.z : p.z > b.z ? p.z - b.z : 0f;
+            return x * x + y * y + z * z;
+        }
+
+        private int ClosestTree(Vector3 p, float look, out Vector3 point, out Vector3 bary, out float dist)
+        {
+            point = bary = Vector3.zero;
+            dist = look;
+            float best = look * look;
+            int found = -1, sp = 0;
+            var st = _stack ?? (_stack = new int[96]);
+            if (BoxDist(0, p) < best) st[sp++] = 0;
+            while (sp > 0)
+            {
+                int k = st[--sp];
+                if (BoxDist(k, p) >= best) continue;
+                if (_count[k] == 0 && _nodes > 1)
+                {
+                    int l = _left[k];
+                    float a = BoxDist(l, p), b = BoxDist(l + 1, p);
+                    // the nearer one is looked at first
+                    if (a < b) { if (b < best) st[sp++] = l + 1; if (a < best) st[sp++] = l; }
+                    else { if (a < best) st[sp++] = l; if (b < best) st[sp++] = l + 1; }
+                    continue;
+                }
+                for (int i = _left[k]; i < _left[k] + _count[k]; i++)
+                {
+                    int t = _treeT[i];
+                    Vector3 b;
+                    Vector3 c = SkinSet.ClosestOnTri(p, V[T[t]], V[T[t + 1]], V[T[t + 2]], out b);
+                    float d = (p - c).sqrMagnitude;
+                    if (d >= best) continue;
+                    best = d; found = t; point = c; bary = b;
+                }
+            }
+            if (found >= 0) dist = Mathf.Sqrt(best);
+            return found;
+        }
+
+        // ------------------------------------------------------------------ asking it
+
+        /// <summary>The closest point within `look`; p in the shape's space. Returns the triangle, -1 = none.</summary>
+        public int Closest(Vector3 p, float look, out Vector3 point, out Vector3 bary, out float dist)
+        {
+            if (Tree) return ClosestTree(p, look, out point, out bary, out dist);
+            point = bary = Vector3.zero;
+            dist = look;
+            if (p.x < Min.x - look || p.y < Min.y - look || p.z < Min.z - look || p.x > Max.x + look || p.y > Max.y + look || p.z > Max.z + look) return -1;
+            Vector3 q = p - Min;
+            int cx = Cl(q.x, _nx), cy = Cl(q.y, _ny), cz = Cl(q.z, _nz);
+            // how far outside the grid, or from the walls of its own cell
+            float fx = q.x - cx * _cell, fy = q.y - cy * _cell, fz = q.z - cz * _cell;
+            float wall = Mathf.Min(Mathf.Min(Mathf.Min(fx, _cell - fx), Mathf.Min(fy, _cell - fy)), Mathf.Min(fz, _cell - fz));
+            int gap = _gap[(cz * _ny + cy) * _nx + cx];
+            int rings = (int)(look * _inv) + 1;
+            if (wall < 0f) { rings += 1; }
+            float best = look * look;
+            int found = -1;
+            for (int k = gap; k <= rings; k++)
+            {
+                float lb = k == 0 ? 0f : Mathf.Max(0f, (k - 1) * _cell + Mathf.Max(0f, wall));
+                if (wall < 0f) lb = Mathf.Max(0f, (k - 2) * _cell);
+                if (lb * lb > best) break;
+                int z0 = Mathf.Max(0, cz - k), z1 = Mathf.Min(_nz - 1, cz + k), y0 = Mathf.Max(0, cy - k), y1 = Mathf.Min(_ny - 1, cy + k), x0 = Mathf.Max(0, cx - k), x1 = Mathf.Min(_nx - 1, cx + k);
+                for (int z = z0; z <= z1; z++)
+                {
+                    bool ez = z == cz - k || z == cz + k;
+                    for (int y = y0; y <= y1; y++)
+                    {
+                        bool ey = ez || y == cy - k || y == cy + k;
+                        int row = (z * _ny + y) * _nx;
+                        int step = ey || k == 0 ? 1 : 2 * k;
+                        for (int x = ey || k == 0 ? x0 : cx - k; x <= x1; x += step)
+                        {
+                            if (x < 0) continue;
+                            int i = row + x;
+                            int to = _start[i + 1];
+                            for (int r = _start[i]; r < to; r++)
+                            {
+                                int t = _ref[r];
+                                Vector3 b;
+                                Vector3 c = SkinSet.ClosestOnTri(p, V[T[t]], V[T[t + 1]], V[T[t + 2]], out b);
+                                float d = (p - c).sqrMagnitude;
+                                if (d >= best) continue;
+                                best = d;
+                                found = t;
+                                point = c;
+                                bary = b;
+                            }
+                        }
+                    }
+                }
+            }
+            if (found >= 0) dist = Mathf.Sqrt(best);
+            return found;
+        }
+
+        public Vector3 Normal(int t)
+        {
+            Vector3 a = V[T[t]];
+            // millimetre triangles: scaled up so normalizing does not give zero
+            Vector3 c = Vector3.Cross((V[T[t + 1]] - a) * 1000f, (V[T[t + 2]] - a) * 1000f);
+            float l = c.magnitude;
+            return l > 1e-9f ? c / l : Vector3.up;
+        }
+
+        public float Ray(Vector3 o, Vector3 d, out int tri, out Vector3 bary)
+        {
+            tri = -1; bary = Vector3.zero;
+            float best = 1e9f;
+            for (int k = 0; k + 2 < T.Length; k += 3)
+            {
+                Vector3 a = V[T[k]], e1 = V[T[k + 1]] - a, e2 = V[T[k + 2]] - a;
+                Vector3 p = Vector3.Cross(d, e2);
+                float det = Vector3.Dot(e1, p);
+                if (det > -1e-12f && det < 1e-12f) continue;
+                float inv = 1f / det;
+                Vector3 s = o - a;
+                float u = Vector3.Dot(s, p) * inv;
+                if (u < 0f || u > 1f) continue;
+                Vector3 q = Vector3.Cross(s, e1);
+                float v = Vector3.Dot(d, q) * inv;
+                if (v < 0f || u + v > 1f) continue;
+                float t = Vector3.Dot(e2, q) * inv;
+                if (t <= 0.01f || t >= best) continue;
+                best = t; tri = k; bary = new Vector3(1f - u - v, u, v);
+            }
+            return best;
+        }
+    }
+
+    /// <summary>One renderer of a Studio item goo lands on.</summary>
+    internal class SkinMesh
+    {
+        public Renderer Rend;
+        public int OwnerKey = -1;          // Studio key of the item
+        public string Path = "";           // path of the renderer under it
+        public int Users;                  // blobs and pieces lying on it
+        public string Problem = "";
+
+        private readonly SkinnedMeshRenderer _smr;
+        private readonly MeshFilter _mf;
+        private Mesh _bake;
+        private readonly List<Vector3> _local = new List<Vector3>();
+        private Mesh _of;
+        private Vector3 _scale;
+        private float _nextScale;
+        private int _most = -1;
+        private volatile ColliderShape _shape, _made;
+        private volatile bool _busy;
+        private Vector3[] _full;           // full vertices, scaled, in the item's space
+        private int[] _fullT;
+        private float _boneSum = float.NaN;
+        private int _bakedFrame = -100;
+
+        public bool Skinned => _smr != null;
+        public Quaternion Rot = Quaternion.identity, Inv = Quaternion.identity;
+        public Vector3 Pos, BMin, BMax, Scale = Vector3.one;
+        public bool Alive => Rend != null;
+        public ChaControl Cha;             // the character it is part of
+        public bool Bare;                  // 0.11.0: a character's body or face (wet patches shine more than they darken)
+        /// <summary>Which sources' goo lands on it (by emitter index); null = every one.</summary>
+        public bool[] For;
+        /// <summary>The whole character is hidden; what lies on it is hidden with it.</summary>
+        public bool OwnerHidden => Cha != null && !Cha.visibleAll;
+        /// <summary>Does what lies on it stay on it? Not when it was taken off, or is another mesh now.</summary>
+        public bool Holds => Rend != null && _swapped != Time.frameCount && (Cha == null || OwnerHidden || Shown);
+        private int _swapped = -1;
+        /// <summary>Its mesh was swapped for another this frame, and goo lies on it: to be put onto the new one.</summary>
+        public bool Swapped;
+        private int _of0, _of1;            // points and triangle corners of the mesh it is made for
+        public bool Shown => Rend != null && Rend.enabled && Rend.gameObject.activeInHierarchy;
+        public bool Ready => _shape != null;
+        public int Triangles => _shape != null ? _shape.Triangles : 0;
+        public int FullTriangles => _fullT != null ? _fullT.Length / 3 : 0;
+        public ColliderShape Shape => _shape;
+
+        public SkinMesh(Renderer r)
+        {
+            Rend = r;
+            _smr = r as SkinnedMeshRenderer;
+            if (_smr == null && r != null) _mf = r.GetComponent<MeshFilter>();
+        }
+
+        private Mesh Shared => _smr != null ? _smr.sharedMesh : _mf != null ? _mf.sharedMesh : null;
+
+        /// <summary>
+        /// Where it is now; makes or remakes its shape when needed. Once per frame. With `defer`, the points of a
+        /// skinned shape are left to be moved together with those of the other meshes (true: Skin and Done follow).
+        /// </summary>
+        public bool Frame(int most, bool wait, bool near, bool defer = false, bool goo = true)
+        {
+            var t = Rend.transform;
+            Pos = t.position; Rot = t.rotation; Inv = Quaternion.Inverse(Rot);
+            if (_smr == null || _shape == null) { var b = Rend.bounds; BMin = b.min; BMax = b.max; }
+            var m = Shared;
+            if (m == null || (!m.isReadable && _smr == null)) { Problem = m == null ? "no mesh" : "its mesh cannot be read"; return false; }
+            Vector3 sc = t.lossyScale;
+            Scale = sc;
+            bool scaled = _smr == null && (sc - _scale).sqrMagnitude > 1e-8f && Time.realtimeSinceStartup > _nextScale;
+            if (m != _of || scaled || most != _most)
+            {
+                if (!near && Users == 0) return false;
+                if (_busy) { if (wait || Users > 0) while (_busy) Thread.Sleep(0); else return false; }
+                // another mesh: the corners goo is tied to mean other places now. A copy of the same one keeps it.
+                // What lies on it is put onto the new one where it is (BubbleBody swaps a body's mesh when it sets it
+                // up or lets it go); only when the new shape cannot be had at once does it fall
+                bool other = _smr != null && _of0 > 0 && (m.vertexCount != _of0 || Corners(m) != _of1);
+                Prepare(m, sc, most, wait || (other && Users > 0));
+                if (other) { if (Users > 0 && _shape != null) Swapped = true; else _swapped = Time.frameCount; }
+            }
+            else if (_busy && wait) while (_busy) Thread.Sleep(0);
+            if (_made != null) { _shape = _made; _made = null; _boneSum = float.NaN; }
+            // what goo runs on must be where the goo is
+            if (_smr != null && _shape != null && ((near && goo) || Users > 0)) return Rebake(wait || Users > 0, defer);
+            return false;
+        }
+
+        /// <summary>Points of its shape waiting to be moved (after Frame gave true).</summary>
+        public int ToSkin => _shape != null ? _shape.V.Length : 0;
+
+        /// <summary>Moves points from..to of its shape from its bones: on any thread.</summary>
+        public void Skin(int from, int to) => DoSkin(from, to);
+
+        /// <summary>After its points were moved: the shape's boxes, then its own box. On any thread.</summary>
+        public void Done()
+        {
+            _shape.Refit();
+            RealBox();
+            MsMove = (float)_skinSw.Elapsed.TotalMilliseconds;
+        }
+
+        private readonly System.Diagnostics.Stopwatch _skinSw = new System.Diagnostics.Stopwatch();
+
+        private static int Corners(Mesh m)
+        {
+            int n = 0;
+            for (int i = 0; i < m.subMeshCount; i++) n += (int)m.GetIndexCount(i);
+            return n;
+        }
+
+        // ---- is goo near it? The bounds Unity keeps for a character's mesh cannot be trusted
+
+        private Vector3 _boxMin, _boxMax;
+        private int _boxFrame = -100;
+
+        public bool Near(Vector3 min, Vector3 max)
+        {
+            if (_smr == null)
+            {
+                var b = Rend.bounds;
+                return Meet(b.min, b.max, min, max);
+            }
+            if (Time.frameCount - _boxFrame > 12)
+            {
+                _boxFrame = Time.frameCount - (Rend.GetInstanceID() & 3);
+                var b = Rend.bounds;
+                _boxMin = b.min; _boxMax = b.max;
+                var bones = _bones ?? (_bones = _smr.bones);
+                for (int i = 0; i < bones.Length; i++)
+                {
+                    if (bones[i] == null) continue;
+                    Vector3 p = bones[i].position;
+                    _boxMin = Vector3.Min(_boxMin, p); _boxMax = Vector3.Max(_boxMax, p);
+                }
+                _boxMin -= Vector3.one * 0.25f; _boxMax += Vector3.one * 0.25f;
+            }
+            if (!Meet(_boxMin, _boxMax, min, max)) return false;
+            // where its points are is known from a moment ago
+            return _shape == null || Time.frameCount - _bakedFrame > 3 || Meet(BMin - Vector3.one * 0.08f, BMax + Vector3.one * 0.08f, min, max);
+        }
+
+        private static bool Meet(Vector3 a0, Vector3 a1, Vector3 b0, Vector3 b1)
+        {
+            return a0.x < b1.x && a1.x > b0.x && a0.y < b1.y && a1.y > b0.y && a0.z < b1.z && a1.z > b0.z;
+        }
+
+        /// <summary>The box its points are in now.</summary>
+        private void RealBox()
+        {
+            var s = _shape;
+            Vector3 c = (s.Min + s.Max) * 0.5f, e = (s.Max - s.Min) * 0.5f;
+            Vector3 x = Rot * new Vector3(e.x, 0f, 0f), y = Rot * new Vector3(0f, e.y, 0f), z = Rot * new Vector3(0f, 0f, e.z);
+            Vector3 h = new Vector3(Mathf.Abs(x.x) + Mathf.Abs(y.x) + Mathf.Abs(z.x), Mathf.Abs(x.y) + Mathf.Abs(y.y) + Mathf.Abs(z.y), Mathf.Abs(x.z) + Mathf.Abs(y.z) + Mathf.Abs(z.z)) + Vector3.one * 0.004f;
+            Vector3 w = Pos + Rot * c;
+            BMin = w - h; BMax = w + h;
+        }
+
+        private void Prepare(Mesh m, Vector3 sc, int most, bool wait)
+        {
+            _of = m; _scale = sc; _most = most;
+            // a mesh BubbleBody writes every frame: its points are read again whenever it did
+            _live = _smr != null && BubbleBridge.Reshapes(m);
+            _srcStamp = BubbleBridge.Stamp;
+            _stale = false;
+            _of0 = m.vertexCount; _of1 = Corners(m);
+            _deltas = null;
+            _nextScale = Time.realtimeSinceStartup + 0.5f;
+            Problem = "";
+            Vector3[] n;
+            if (_smr != null)
+            {
+                if (_bake == null) _bake = new Mesh { hideFlags = HideFlags.HideAndDontSave };
+                _smr.BakeMesh(_bake);
+                _full = _bake.vertices;
+                n = _bake.normals;
+                _fullT = _bake.triangles;
+                _bones = _smr.bones;
+                _canSkin = false;
+                _bySkin = false;
+                if (m.isReadable)
+                {
+                    _weights = m.boneWeights; _bind = m.bindposes; _src = m.vertices;
+                    _canSkin = _weights.Length == _src.Length && _src.Length == _full.Length && _bind.Length <= _bones.Length && _bind.Length > 0;
+                    for (int i = 0; i < _bind.Length && _canSkin; i++) if (_bones[i] == null) _canSkin = false;
+                }
+                if (!_canSkin) { _bind = null; _weights = null; _src = null; }
+            }
+            else
+            {
+                var v = m.vertices;
+                n = m.normals;
+                _fullT = m.triangles;
+                for (int i = 0; i < v.Length; i++) v[i] = Vector3.Scale(v[i], sc);
+                // a mirrored item has its triangles the other way round
+                if (sc.x * sc.y * sc.z < 0f)
+                    for (int i = 0; i + 2 < _fullT.Length; i += 3) { int x = _fullT[i]; _fullT[i] = _fullT[i + 1]; _fullT[i + 1] = x; }
+                _full = v;
+            }
+            var vv = _full; var tt = _fullT;
+            if (wait)
+            {
+                _made = null;
+                _shape = ColliderShape.Make(vv, n, tt, most, _smr != null);
+                _boneSum = float.NaN;
+                return;
+            }
+            // a rigid item keeps its old shape until the new one is made
+            if (_smr != null) _shape = null;
+            _busy = true;
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try { _made = ColliderShape.Make(vv, n, tt, most, _smr != null); }
+                catch (Exception e) { Problem = e.Message; }
+                _busy = false;
+            });
+        }
+
+        private bool _live, _stale;          // another plugin writes its points (BubbleBody); they changed since the shape was moved
+        private int _srcStamp;
+        private readonly List<Vector3> _srcList = new List<Vector3>();
+        /// <summary>Whether another plugin reshapes this mesh every frame (BubbleBody).</summary>
+        public bool Live => _live;
+        public float MsRead;
+
+        private BoneWeight[] _weights;
+        private Matrix4x4[] _bind, _skin;
+        private bool _canSkin;
+        private Vector3[] _src;
+        private Transform[] _bones;
+        private Action<int, int> _doSkin;
+        public float MsMove;
+
+        /// <summary>
+        /// A skinned item moves its shape when its bones moved against it. Only the points of the simplified shape are
+        /// moved, from the bones; a mesh with blend shapes in use is baked whole instead.
+        /// </summary>
+        /// <summary>True: its points are to be moved by the caller (defer), then Done.</summary>
+        private bool Rebake(bool every, bool defer)
+        {
+            float sum = Matrices();
+            bool skin = _bySkin;
+            RealBox();
+            if (Mathf.Abs(sum - _boneSum) < 1e-5f && !_stale) { _bakedFrame = Time.frameCount; return false; }
+            if (!every && Time.frameCount - _bakedFrame < 2) return false;
+            _boneSum = sum;
+            _stale = false;
+            _bakedFrame = Time.frameCount;
+            _skinSw.Reset(); _skinSw.Start();
+            var s = _shape;
+            if (skin)
+            {
+                if (defer) return true;
+                ParallelFor.Run(s.V.Length, _doSkin ?? (_doSkin = DoSkin), 256);
+            }
+            else
+            {
+                _smr.BakeMesh(_bake);
+                _bake.GetVertices(_local);
+                if (_local.Count != _full.Length) return false;
+                _local.CopyTo(_full);
+                for (int i = 0; i < s.V.Length; i++) s.V[i] = _full[s.Orig[i]];
+            }
+            Done();
+            return false;
+        }
+
+        // blend shapes in use: how strong, and how far each moves every point
+        private struct Blend { public float W; public Vector3[] D; }
+        private Blend[] _blend = new Blend[8];
+        private int _blends;
+        private Dictionary<int, Vector3[]> _deltas;
+
+        /// <summary>The blend shapes in use now; false when one cannot be worked out from its points.</summary>
+        private bool Shapes(ref float sum)
+        {
+            _blends = 0;
+            bool ok = true;
+            int count = _of.blendShapeCount;
+            for (int i = 0; i < count; i++)
+            {
+                float w = _smr.GetBlendShapeWeight(i);
+                sum += w * (0.01f + 0.001f * i);
+                if (Mathf.Abs(w) <= 0.01f || !_canSkin) { if (Mathf.Abs(w) > 0.01f) ok = false; continue; }
+                if (_of.GetBlendShapeFrameCount(i) != 1) { ok = false; continue; }
+                if (_deltas == null) _deltas = new Dictionary<int, Vector3[]>();
+                Vector3[] d;
+                if (!_deltas.TryGetValue(i, out d))
+                {
+                    d = new Vector3[_of.vertexCount];
+                    _of.GetBlendShapeFrameVertices(i, 0, d, null, null);
+                    _deltas[i] = d;
+                }
+                if (_blends >= _blend.Length) Array.Resize(ref _blend, _blend.Length * 2);
+                float full = _of.GetBlendShapeFrameWeight(i, 0);
+                _blend[_blends++] = new Blend { W = full != 0f ? w / full : 0f, D = d };
+            }
+            return ok;
+        }
+
+        /// <summary>Where it and its bones are now. What lies on it needs this every frame, and again when bones are moved late.</summary>
+        public float Matrices()
+        {
+            long t0 = Prof.Now;
+            try { return MatricesNow(); }
+            finally { Prof.Lap(Prof.Matrices, t0); }
+        }
+
+        private float MatricesNow()
+        {
+            var t = Rend.transform;
+            Pos = t.position; Rot = t.rotation; Inv = Quaternion.Inverse(Rot);
+            if (_smr == null || _of == null) return 0f;
+            if (_live) Reread();
+            float sum = 0f;
+            bool skin = Shapes(ref sum) && _canSkin;
+            if (_bones == null) _bones = _smr.bones;
+            var w2l = Matrix4x4.TRS(Pos, Rot, Vector3.one).inverse;
+            if (_skin == null || _skin.Length != _bones.Length) _skin = new Matrix4x4[_bones.Length];
+            Used();
+            // only the bones that move a point of it: a piece of clothing lists the whole body's
+            for (int j = 0; j < _usedN; j++)
+            {
+                int i = _used[j];
+                if (_bones[i] == null) continue;
+                var x = w2l * _bones[i].localToWorldMatrix;
+                if (_bind != null && i < _bind.Length) x = x * _bind[i];
+                _skin[i] = x;
+                sum += (x.m03 + 2f * x.m13 + 3f * x.m23 + x.m00 + 1.7f * x.m11 + 2.3f * x.m12 + 0.7f * x.m21) * (1f + (i & 31) * 0.13f);
+            }
+            _bySkin = skin;
+            return sum;
+        }
+
+        private int[] _used;
+        private int _usedN;
+        private Transform[] _usedOf;
+        private BoneWeight[] _usedW;
+
+        /// <summary>Which bones have weight on a point of it; all when that cannot be told (baked whole).</summary>
+        private void Used()
+        {
+            if (_used == null || _usedOf != _bones || _usedW != _weights)
+            {
+                _usedOf = _bones; _usedW = _weights;
+                var on = new bool[_bones.Length];
+                if (_weights != null && _canSkin)
+                    foreach (var w in _weights)
+                    {
+                        if (w.weight0 > 0f && w.boneIndex0 < on.Length) on[w.boneIndex0] = true;
+                        if (w.weight1 > 0f && w.boneIndex1 < on.Length) on[w.boneIndex1] = true;
+                        if (w.weight2 > 0f && w.boneIndex2 < on.Length) on[w.boneIndex2] = true;
+                        if (w.weight3 > 0f && w.boneIndex3 < on.Length) on[w.boneIndex3] = true;
+                    }
+                else for (int i = 0; i < on.Length; i++) on[i] = true;
+                _used = new int[on.Length];
+                _usedN = 0;
+                for (int i = 0; i < on.Length; i++) if (on[i]) _used[_usedN++] = i;
+            }
+        }
+
+        private bool _bySkin;
+
+        /// <summary>The mesh's own points again, when BubbleBody has written them since they were read.</summary>
+        private void Reread()
+        {
+            int st = BubbleBridge.Stamp;
+            if (st == _srcStamp) return;
+            _srcStamp = st;
+            // baked whole: the bake reads the mesh itself
+            if (_src == null) { _stale = true; return; }
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            _of.GetVertices(_srcList);
+            if (_srcList.Count == _src.Length) { _srcList.CopyTo(_src); _stale = true; }
+            MsRead = (float)((System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+        }
+
+        private void DoSkin(int from, int to)
+        {
+            var s = _shape;
+            for (int i = from; i < to; i++) s.V[i] = Skinned1(s.Orig[i]);
+        }
+
+        private Vector3 Skinned1(int i)
+        {
+            Vector3 v = _src[i];
+            for (int k = 0; k < _blends; k++) { Vector3 d = _blend[k].D[i]; float bw = _blend[k].W; v.x += d.x * bw; v.y += d.y * bw; v.z += d.z * bw; }
+            BoneWeight w = _weights[i];
+            float x = 0f, y = 0f, z = 0f;
+            Add(w.boneIndex0, w.weight0, ref v, ref x, ref y, ref z);
+            if (w.weight1 > 0f) Add(w.boneIndex1, w.weight1, ref v, ref x, ref y, ref z);
+            if (w.weight2 > 0f) Add(w.boneIndex2, w.weight2, ref v, ref x, ref y, ref z);
+            if (w.weight3 > 0f) Add(w.boneIndex3, w.weight3, ref v, ref x, ref y, ref z);
+            return new Vector3(x, y, z);
+        }
+
+        private void Add(int b, float w, ref Vector3 v, ref float x, ref float y, ref float z)
+        {
+            if (w <= 0f || b >= _skin.Length) return;
+            x += w * (_skin[b].m00 * v.x + _skin[b].m01 * v.y + _skin[b].m02 * v.z + _skin[b].m03);
+            y += w * (_skin[b].m10 * v.x + _skin[b].m11 * v.y + _skin[b].m12 * v.z + _skin[b].m13);
+            z += w * (_skin[b].m20 * v.x + _skin[b].m21 * v.y + _skin[b].m22 * v.z + _skin[b].m23);
+        }
+
+        public Vector3 ToLocal(Vector3 p) => Inv * (p - Pos);
+        public Vector3 ToWorld(Vector3 p) => Pos + Rot * p;
+
+        /// <summary>Where an anchor is now; false when it cannot be told.</summary>
+        public bool Where(ref Anchor a, out Vector3 p, out Vector3 n)
+        {
+            p = n = Vector3.zero;
+            if (_smr == null) { p = Pos + Rot * Vector3.Scale(a.P, Scale); n = Rot * a.N; return true; }
+            if (_full == null || a.A >= _full.Length || a.B >= _full.Length || a.C >= _full.Length) return false;
+            Vector3 x, y, z;
+            if (_bySkin && _skin != null) { x = Skinned1(a.A); y = Skinned1(a.B); z = Skinned1(a.C); }
+            else { x = _full[a.A]; y = _full[a.B]; z = _full[a.C]; }
+            p = Pos + Rot * (x * a.P.x + y * a.P.y + z * a.P.z);
+            Vector3 c = Vector3.Cross((y - x) * 1000f, (z - x) * 1000f);
+            n = c.sqrMagnitude > 1e-12f ? Rot * c.normalized : Vector3.up;
+            if (a.N.x < -0.5f) n = -n;
+            return true;
+        }
+
+        /// <summary>The other side of the surface at this anchor (of a skinned mesh: N.x = -1).</summary>
+        public void Turn(ref Anchor a)
+        {
+            if (_smr == null) a.N = -a.N;
+            else a.N = new Vector3(a.N.x < -0.5f ? 0f : -1f, 0f, 0f);
+        }
+
+        private Vector3 Unscale(Vector3 v) => new Vector3(Mathf.Abs(_scale.x) > 1e-6f ? v.x / _scale.x : 0f, Mathf.Abs(_scale.y) > 1e-6f ? v.y / _scale.y : 0f, Mathf.Abs(_scale.z) > 1e-6f ? v.z / _scale.z : 0f);
+
+        public Anchor MakeAnchor(int tri, Vector3 bary, Vector3 point)
+        {
+            var s = _shape;
+            if (_smr == null) return new Anchor { P = Unscale(point), N = s.Normal(tri) };
+            return new Anchor { P = bary, A = s.Orig[s.T[tri]], B = s.Orig[s.T[tri + 1]], C = s.Orig[s.T[tri + 2]] };
+        }
+
+        /// <summary>An anchor of 0.1: a triangle of the full mesh and weights.</summary>
+        public bool FromOld(int tri, Vector3 bary, out Anchor a)
+        {
+            a = new Anchor();
+            if (_fullT == null || tri < 0 || tri + 2 >= _fullT.Length) return false;
+            int i = _fullT[tri], j = _fullT[tri + 1], k = _fullT[tri + 2];
+            if (_smr != null) { a.P = bary; a.A = i; a.B = j; a.C = k; return true; }
+            Vector3 x = _full[i], y = _full[j], z = _full[k];
+            a.P = Unscale(x * bary.x + y * bary.y + z * bary.z);
+            Vector3 c = Vector3.Cross((y - x) * 1000f, (z - x) * 1000f);
+            a.N = c.sqrMagnitude > 1e-12f ? c.normalized : Vector3.up;
+            return true;
+        }
+
+        public int OldTriangleIndices => _fullT != null ? _fullT.Length : 0;
+
+        public void Dispose()
+        {
+            if (_bake != null) UnityEngine.Object.Destroy(_bake);
+            _bake = null;
+        }
+    }
+
+    /// <summary>Every surface goo can touch, and the search for the closest point on them.</summary>
+    internal class SkinSet
+    {
+        public readonly List<SkinMesh> Meshes = new List<SkinMesh>();
+        public readonly List<GooPlane> Planes = new List<GooPlane>();
+        /// <summary>0 fast, 1 normal, 2 exact.</summary>
+        public int Detail = 1;
+        public int Used, TrisLast, Questions;
+
+        private SkinMesh[] _ready = new SkinMesh[16];
+        private int[] _readyAt = new int[16];
+        private int _n;
+
+        public bool AnyReady => _n > 0;
+
+        /// <summary>Per emitter: its goo lands on the floor / on Plane Collider planes. Goo without a source on all.</summary>
+        public bool[] FloorFor = new bool[0], PlanesFor = new bool[0];
+
+        /// <summary>Does goo of this emitter land on this mesh? (-1: goo without a source lands on all.)</summary>
+        public bool Uses(SkinMesh s, int em) => em < 0 || s.For == null || em >= s.For.Length || s.For[em];
+
+        public bool Uses(GooPlane p, int em)
+        {
+            var f = p.Floor ? FloorFor : PlanesFor;
+            return em < 0 || em >= f.Length || f[em];
+        }
+
+        private static readonly int[] Limits = { 2500, 10000, 0 };
+
+        public int Most => Limits[Mathf.Clamp(Detail, 0, 2)];
+
+        // a body needs more: on a coarse one drops run apart at the edges of its triangles
+        private static readonly int[] CharaLimits = { 8000, 12000, 0 };
+
+        public int MostOf(SkinMesh m) => m.Cha != null ? CharaLimits[Mathf.Clamp(Detail, 0, 2)] : Most;
+
+        /// <summary>Places the meshes. `min`..`max`: where the goo is. `wait`: do not go on before every shape is made.</summary>
+        /// <summary>Meshes swapped for others in the last Frame, with goo on them: it is to be put onto the new ones.</summary>
+        public readonly List<int> SwappedNow = new List<int>();
+
+        public void Frame(Vector3 min, Vector3 max, bool any, bool wait, bool goo = true)
+        {
+            _n = 0;
+            SwappedNow.Clear();
+            TrisLast = 0;
+            Questions = 0;
+            if (_nearOf.Length < Meshes.Count) _nearOf = new sbyte[Meshes.Count * 2];
+            for (int i = 0; i < Meshes.Count; i++)
+            {
+                var s = Meshes[i];
+                _nearOf[i] = 0;
+                if (!s.Alive) continue;
+                // a hidden character still carries its goo along
+                bool shown = s.Shown;
+                if (!shown && !(s.Users > 0 && s.OwnerHidden)) continue;
+                bool near = shown && any && s.Near(min, max);
+                _nearOf[i] = (sbyte)(near ? 1 : 0);
+                if (s.Frame(MostOf(s), wait, near, true, goo)) { if (_pend >= _pending.Length) Array.Resize(ref _pending, _pend * 2); _pending[_pend++] = s; }
+                if (s.Swapped) { s.Swapped = false; SwappedNow.Add(i); }
+            }
+            Finish();
+            for (int i = 0; i < Meshes.Count; i++)
+            {
+                var s = Meshes[i];
+                if (!s.Alive || i >= _nearOf.Length || _nearOf[i] != 1 || !s.Ready) continue;
+                if (_n >= _ready.Length) { Array.Resize(ref _ready, _n * 2); Array.Resize(ref _readyAt, _n * 2); }
+                _ready[_n] = s; _readyAt[_n++] = i;
+                TrisLast += s.Triangles;
+            }
+            Used = _n;
+        }
+
+        // skinned meshes whose points are moved together, on worker threads
+        private SkinMesh[] _pending = new SkinMesh[16];
+        private sbyte[] _nearOf = new sbyte[16];
+        private int _pend;
+        private int[] _upTo = new int[17];
+        private Action<int, int> _skinAll, _doneAll;
+
+        private void Finish()
+        {
+            if (_pend == 0) return;
+            long t0 = Prof.Now;
+            FinishNow();
+            Prof.Lap(Prof.SkinWork, t0);
+        }
+
+        private void FinishNow()
+        {
+            if (_upTo.Length < _pend + 1) _upTo = new int[_pend * 2 + 1];
+            _upTo[0] = 0;
+            for (int k = 0; k < _pend; k++) _upTo[k + 1] = _upTo[k] + _pending[k].ToSkin;
+            ParallelFor.Run(_upTo[_pend], _skinAll ?? (_skinAll = SkinAll), 256);
+            ParallelFor.Run(_pend, _doneAll ?? (_doneAll = DoneAll), 2);
+            for (int k = 0; k < _pend; k++) _pending[k] = null;
+            _pend = 0;
+        }
+
+        /// <summary>Points from..to of all the meshes waiting, counted one mesh after the other.</summary>
+        private void SkinAll(int from, int to)
+        {
+            int k = 0;
+            while (k < _pend - 1 && _upTo[k + 1] <= from) k++;
+            for (int i = from; i < to;)
+            {
+                while (_upTo[k + 1] <= i) k++;
+                int end = Math.Min(to, _upTo[k + 1]);
+                _pending[k].Skin(i - _upTo[k], end - _upTo[k]);
+                i = end;
+            }
+        }
+
+        private void DoneAll(int from, int to)
+        {
+            for (int k = from; k < to; k++) _pending[k].Done();
+        }
+
+        /// <summary>Bones may have moved since Frame: what goo lies on is where it is now.</summary>
+        public void Refresh()
+        {
+            for (int i = 0; i < Meshes.Count; i++)
+                if (Meshes[i].Alive && Meshes[i].Skinned && Meshes[i].Users > 0 && Meshes[i].Ready) Meshes[i].Matrices();
+        }
+
+        /// <summary>The plane this point lies on, -1 = none.</summary>
+        public int PlaneAt(Vector3 p, int em = -1)
+        {
+            int at = -1;
+            float best = 0.02f;
+            for (int i = 0; i < Planes.Count; i++)
+            {
+                if (!Uses(Planes[i], em)) continue;
+                float d = Planes[i].Distance(p);
+                if (d == float.MaxValue || Mathf.Abs(d) > best) continue;
+                best = Mathf.Abs(d);
+                at = i;
+            }
+            return at;
+        }
+
+        /// <summary>The closest surface within reach. Behind a surface counts as a hit (below 0) down to `deep`.</summary>
+        /// <summary>As before 0.5.0 (for other code built against it): what any goo lands on.</summary>
+        public bool Closest(Vector3 p, float reach, float deep, out GooHit hit) => Closest(p, reach, deep, out hit, -1);
+
+        public bool Closest(Vector3 p, float reach, float deep, out GooHit hit, int em)
+        {
+            hit = new GooHit { Surf = -1, Plane = -1, Dist = float.MaxValue };
+            float look = Mathf.Max(reach, deep), best = look;
+            bool found = false;
+            Questions++;
+            for (int i = 0; i < _n; i++)
+            {
+                var s = _ready[i];
+                if (em >= 0 && !Uses(s, em)) continue;
+                if (p.x < s.BMin.x - best || p.y < s.BMin.y - best || p.z < s.BMin.z - best || p.x > s.BMax.x + best || p.y > s.BMax.y + best || p.z > s.BMax.z + best) continue;
+                Vector3 q = s.ToLocal(p), at, bary;
+                float d;
+                int t = s.Shape.Closest(q, best, out at, out bary, out d);
+                if (t < 0) continue;
+                best = d;
+                found = true;
+                hit.Surf = _readyAt[i];
+                hit.At = s.MakeAnchor(t, bary, at);
+                hit.Point = s.ToWorld(at);
+                Vector3 n = s.Shape.Normal(t);
+                hit.Dist = Vector3.Dot(q - at, n) < 0f ? -d : d;
+                hit.Normal = s.Rot * n;
+            }
+            if (found && (hit.Dist < 0f ? -hit.Dist > deep : hit.Dist > reach)) found = false;
+            for (int i = 0; i < Planes.Count; i++)
+            {
+                var pl = Planes[i];
+                if (!Uses(pl, em)) continue;
+                float d = pl.Distance(p);
+                if (d == float.MaxValue) continue;
+                Vector3 n = pl.Normal;
+                if (pl.TwoSided && d < 0f) { d = -d; n = -n; }
+                if (d > reach || d < -0.25f) continue;
+                if (found && Mathf.Abs(hit.Dist) < Mathf.Abs(d) && d > 0f) continue;
+                found = true;
+                hit.Surf = -1; hit.Plane = i; hit.Point = p - n * d; hit.Normal = n; hit.Dist = d;
+                hit.At = new Anchor { P = hit.Point, N = n };
+            }
+            return found;
+        }
+
+        /// <summary>
+        /// 0.11.0, for rain: the first surface a drop of `em` (radius `r`) meets on its way from `a` to `b` this step.
+        /// Planes and the floor exactly; meshes, only those whose box the way passes, at points at most 1.4 cm apart
+        /// as LookAhead looks (behind a surface counts down to 1.8 cm). `at`: how far along, 0..1. Only reads: any thread.
+        /// </summary>
+        public bool Sweep(Vector3 a, Vector3 b, float r, int em, out GooHit hit, out float at)
+        {
+            hit = new GooHit { Surf = -1, Plane = -1, Dist = float.MaxValue };
+            at = 2f;
+            Vector3 move = b - a;
+            for (int i = 0; i < Planes.Count; i++)
+            {
+                var pl = Planes[i];
+                if (!Uses(pl, em)) continue;
+                Vector3 n = pl.Normal;
+                float da = Vector3.Dot(a - pl.Point, n), db = Vector3.Dot(b - pl.Point, n);
+                if (pl.TwoSided && da < 0f) { da = -da; db = -db; n = -n; }
+                // from behind it, or never within reach of it
+                if (da < -0.002f || db > r) continue;
+                float t = da <= r ? 0f : (da - r) / (da - db);
+                if (t >= at) continue;
+                Vector3 p = a + move * t;
+                if (pl.Distance(p) == float.MaxValue) continue;
+                at = t;
+                hit.Surf = -1; hit.Plane = i; hit.Normal = n;
+                hit.Point = p - n * Vector3.Dot(p - pl.Point, n);
+                hit.Dist = r;
+                hit.At = new Anchor { P = hit.Point, N = n };
+            }
+            const float deep = 0.018f;
+            float look = Mathf.Max(r, deep), len = move.magnitude;
+            Vector3 lo = Vector3.Min(a, b), hi = Vector3.Max(a, b);
+            int bits = len > 0.014f ? Mathf.Min(16, Mathf.CeilToInt(len / 0.014f)) : 1;
+            for (int i = 0; i < _n; i++)
+            {
+                var s = _ready[i];
+                if (em >= 0 && !Uses(s, em)) continue;
+                if (hi.x < s.BMin.x - look || hi.y < s.BMin.y - look || hi.z < s.BMin.z - look || lo.x > s.BMax.x + look || lo.y > s.BMax.y + look || lo.z > s.BMax.z + look) continue;
+                for (int k = 1; k <= bits; k++)
+                {
+                    float t = (float)k / bits;
+                    if (t >= at) break;
+                    Vector3 p = a + move * t;
+                    if (p.x < s.BMin.x - look || p.y < s.BMin.y - look || p.z < s.BMin.z - look || p.x > s.BMax.x + look || p.y > s.BMax.y + look || p.z > s.BMax.z + look) continue;
+                    Vector3 q = s.ToLocal(p), pt, bary;
+                    float d;
+                    int tri = s.Shape.Closest(q, look, out pt, out bary, out d);
+                    if (tri < 0) continue;
+                    Vector3 nn = s.Shape.Normal(tri);
+                    float sd = Vector3.Dot(q - pt, nn) < 0f ? -d : d;
+                    if (sd < 0f ? -sd > deep : sd > r) continue;
+                    at = t;
+                    hit.Surf = _readyAt[i]; hit.Plane = -1;
+                    hit.At = s.MakeAnchor(tri, bary, pt);
+                    hit.Point = s.ToWorld(pt);
+                    hit.Dist = sd;
+                    hit.Normal = s.Rot * nn;
+                    break;
+                }
+            }
+            return at <= 1f;
+        }
+
+        /// <summary>
+        /// The closest place on this mesh only. `up`: the side the goo is on now; thin layers have two, and on the way
+        /// over them goo does not come out on the other one.
+        /// </summary>
+        public bool ClosestOn(int surf, Vector3 p, float reach, Vector3 up, out GooHit hit)
+        {
+            hit = new GooHit { Surf = -1, Plane = -1 };
+            if (surf < 0 || surf >= Meshes.Count) return false;
+            var s = Meshes[surf];
+            if (!s.Alive || !s.Ready || !s.Shown) return false;
+            Vector3 q = s.ToLocal(p), at, bary;
+            float d;
+            Questions++;
+            int t = s.Shape.Closest(q, reach, out at, out bary, out d);
+            if (t < 0) return false;
+            hit.Surf = surf;
+            hit.At = s.MakeAnchor(t, bary, at);
+            hit.Point = s.ToWorld(at);
+            Vector3 n = s.Shape.Normal(t);
+            hit.Dist = Vector3.Dot(q - at, n) < 0f ? -d : d;
+            hit.Normal = s.Rot * n;
+            if (Vector3.Dot(hit.Normal, up) < -0.15f) { hit.Normal = -hit.Normal; hit.Dist = -hit.Dist; s.Turn(ref hit.At); }
+            return true;
+        }
+
+        internal static Vector3 ClosestOnTri(Vector3 p, Vector3 a, Vector3 b, Vector3 c, out Vector3 bary)
+        {
+            float abx = b.x - a.x, aby = b.y - a.y, abz = b.z - a.z, acx = c.x - a.x, acy = c.y - a.y, acz = c.z - a.z, apx = p.x - a.x, apy = p.y - a.y, apz = p.z - a.z;
+            float d1 = abx * apx + aby * apy + abz * apz, d2 = acx * apx + acy * apy + acz * apz;
+            if (d1 <= 0f && d2 <= 0f) { bary = new Vector3(1, 0, 0); return a; }
+            float bpx = p.x - b.x, bpy = p.y - b.y, bpz = p.z - b.z;
+            float d3 = abx * bpx + aby * bpy + abz * bpz, d4 = acx * bpx + acy * bpy + acz * bpz;
+            if (d3 >= 0f && d4 <= d3) { bary = new Vector3(0, 1, 0); return b; }
+            float vc = d1 * d4 - d3 * d2;
+            if (vc <= 0f && d1 >= 0f && d3 <= 0f)
+            {
+                float v = d1 / (d1 - d3);
+                bary = new Vector3(1 - v, v, 0);
+                return new Vector3(a.x + abx * v, a.y + aby * v, a.z + abz * v);
+            }
+            float cpx = p.x - c.x, cpy = p.y - c.y, cpz = p.z - c.z;
+            float d5 = abx * cpx + aby * cpy + abz * cpz, d6 = acx * cpx + acy * cpy + acz * cpz;
+            if (d6 >= 0f && d5 <= d6) { bary = new Vector3(0, 0, 1); return c; }
+            float vb = d5 * d2 - d1 * d6;
+            if (vb <= 0f && d2 >= 0f && d6 <= 0f)
+            {
+                float w = d2 / (d2 - d6);
+                bary = new Vector3(1 - w, 0, w);
+                return new Vector3(a.x + acx * w, a.y + acy * w, a.z + acz * w);
+            }
+            float va = d3 * d6 - d5 * d4;
+            if (va <= 0f && d4 - d3 >= 0f && d5 - d6 >= 0f)
+            {
+                float w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+                bary = new Vector3(0, 1 - w, w);
+                return new Vector3(b.x + (c.x - b.x) * w, b.y + (c.y - b.y) * w, b.z + (c.z - b.z) * w);
+            }
+            float den = 1f / (va + vb + vc);
+            float vv = vb * den, ww = vc * den;
+            bary = new Vector3(1 - vv - ww, vv, ww);
+            return new Vector3(a.x + abx * vv + acx * ww, a.y + aby * vv + acy * ww, a.z + abz * vv + acz * ww);
+        }
+
+        public void Dispose()
+        {
+            foreach (var m in Meshes) m.Dispose();
+            Meshes.Clear();
+        }
+    }
+}

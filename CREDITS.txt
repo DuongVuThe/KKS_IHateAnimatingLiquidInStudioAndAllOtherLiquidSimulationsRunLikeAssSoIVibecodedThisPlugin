@@ -1,0 +1,11 @@
+IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIVibecodedThisPlugin (formerly String Goo) - credits
+
+Rain splash pictures (0.11.0 and later), cut into frames, scaled and packed into one picture (RainAtlas.png, inside the plugin):
+
+  "Raindrop Animations" (c) 2026 by Michael Dashow (https://mdashow.itch.io/)
+  licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)
+  used: michael_dashow_dry_drop1, michael_dashow_dry_drop2, michael_dashow_wet_drop
+
+  "Watercolor Splatter" (c) 2026 by Applesplosion
+  licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)
+  used: applesplosion_splatter1, applesplosion_splatter2 (the wet patches)

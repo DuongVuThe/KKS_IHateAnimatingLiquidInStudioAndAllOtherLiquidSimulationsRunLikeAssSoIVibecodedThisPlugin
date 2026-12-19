@@ -1,0 +1,23 @@
+# build output
+bin/
+obj/
+*.user
+.vs/
+
+# logs
+*.log
+
+# game DLLs (not ours to share)
+lib/*.dll
+
+# Unity project caches
+unity/Library/
+unity/Temp/
+unity/Logs/
+unity/obj/
+unity/*.csproj
+unity/*.sln
+
+# the shader bundle is kept on purpose: build/stringgoo.unity3d
+build/*.manifest
+build/build

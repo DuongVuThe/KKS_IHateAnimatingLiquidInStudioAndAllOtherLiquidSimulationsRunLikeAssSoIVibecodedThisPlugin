@@ -1,0 +1,674 @@
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIVibecodedThisPlugin
+{
+    /// <summary>One camera-facing splat; must match GooCommon.cginc (16 floats).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Splat
+    {
+        public Vector3 pos;
+        public float radius;
+        public Vector3 nrm;
+        public float flat;
+        public float white, weight, hole, layer;
+        public Vector4 col;
+    }
+
+    /// <summary>
+    /// Draws the goo: splats into an off-screen field, then one pass that cuts the field into goo.
+    ///
+    /// Everything that depends on the camera is worked out in onPreRender of that very render, because a
+    /// screenshot or a video export renders the same camera again, at another size, several times a frame.
+    /// The splats themselves are filled once per frame (GooSystem), so all those renders show the same goo.
+    /// </summary>
+    internal class GooRenderer
+    {
+        private const CameraEvent At = CameraEvent.AfterForwardAlpha;
+        /// <summary>0.7.0: goo drawn at a render queue is made here, before the opaque pass (the depth texture is ready).</summary>
+        private const CameraEvent Early = CameraEvent.BeforeForwardOpaque;
+
+        public Splat[] Splats = new Splat[4096];
+        /// <summary>Of each splat: the goo source it is of (-1: none), whose look it is drawn with.</summary>
+        public short[] Em = new short[4096];
+        public int Count;
+
+        /// <summary>
+        /// Splats of sources that look alike, drawn together: they melt into each other in one field. Sources that look
+        /// different are drawn one after the other, the furthest first. With one look (the usual case) there is one
+        /// batch and it is drawn straight from Splats, as before 0.5.0.
+        /// </summary>
+        private sealed class Batch
+        {
+            public readonly GooLook Look = new GooLook();
+            public Splat[] S = new Splat[1024];
+            public int N;
+            public ComputeBuffer Buf;
+            public Material Field, Comp;
+            public float Depth;
+            /// <summary>0.7.0: its renderer when its look has a render queue.</summary>
+            public GooPlacer Placer;
+        }
+
+        private readonly List<Batch> _batches = new List<Batch>();
+        private int _nb;                         // batches in use this frame
+        private int[] _batchOf = new int[130];   // emitter + 1 -> its batch
+        private int[] _fill = new int[8];
+        private bool _split;                     // more than one batch has splats: drawn from the batches
+        private int _only;                       // not split: the batch that has the goo
+        private readonly GooLook _one = new GooLook();
+        private readonly List<Batch> _order = new List<Batch>();
+
+        /// <summary>For the tests: batches drawn last frame (1 = all goo in one field).</summary>
+        public int Batches => _split ? _order.Count : Count > 0 ? 1 : 0;
+
+        private ComputeBuffer _buffer;
+        private Material _field, _composite;
+        private CommandBuffer _cb, _cbEarly;
+        private Camera _cam, _earlyCam;
+        private Shader _place;
+        private bool _loaded, _ok;
+        private Light _light;
+        private float _nextLight;
+        private int _lightSeen = -1;
+        private float _auto = 1f, _nextAuto;
+
+        private static readonly int NearStr = Shader.PropertyToID("_GooNearStr"), NearPool = Shader.PropertyToID("_GooNearPool");
+        private static readonly int FieldStr = Shader.PropertyToID("_GooFieldStr"), FieldPool = Shader.PropertyToID("_GooFieldPool");
+        private static readonly int NearId = Shader.PropertyToID("_GooNear"), FieldId = Shader.PropertyToID("_GooField");
+        private static readonly int TexelId = Shader.PropertyToID("_GooFieldTexel");
+        private static readonly int ColStr = Shader.PropertyToID("_GooColStr"), ColPool = Shader.PropertyToID("_GooColPool"), ColId = Shader.PropertyToID("_GooColour");
+        private readonly RenderTargetIdentifier[] _two = new RenderTargetIdentifier[2], _three = new RenderTargetIdentifier[3];
+        private static readonly int GoneStr = Shader.PropertyToID("_GooGoneStr"), GonePool = Shader.PropertyToID("_GooGonePool"), GoneId = Shader.PropertyToID("_GooGone");
+        /// <summary>For the tests: batches of the last render that had goo turning see-through.</summary>
+        public int GoneBatches;
+
+        public bool Ok => _ok;
+        /// <summary>0.7.0: a look's render queue can be used (the shader that places goo loaded).</summary>
+        public bool CanPlace => _place != null;
+        private bool Queued(GooLook k) => _place != null && k.Queue >= 0f;
+        /// <summary>For the tests: renderers placing goo at a render queue now.</summary>
+        public int Placers { get { int n = 0; foreach (var x in _batches) if (x.Placer != null) n++; return n; } }
+        public IEnumerable<GooPlacer> AllPlacers() { foreach (var x in _batches) if (x.Placer != null) yield return x.Placer; }
+        public string Problem = "";
+        public int LastW, LastH;
+        internal static float TestXray;            // 1 = nothing hides goo, for the tests
+
+        /// <summary>0.10.0: the shader puddles are drawn with (null: not in the bundle).</summary>
+        public Shader PuddleShader;
+        public Shader RainTrailShader;
+        /// <summary>0.11.0: rain's splash pictures and wet patches, and the pictures they are cut from.</summary>
+        public Shader RainSplashShader, WetPatchShader;
+        public Texture2D RainAtlas;
+        /// <summary>0.14.0: the bubbles of BUBBLES.</summary>
+        public Shader BubbleShader;
+
+        public bool Load()
+        {
+            if (_loaded) return _ok;
+            _loaded = true;
+            try
+            {
+                using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("stringgoo.unity3d"))
+                {
+                    var bytes = new byte[s.Length];
+                    int at = 0;
+                    while (at < bytes.Length) at += s.Read(bytes, at, bytes.Length - at);
+                    var bundle = AssetBundle.LoadFromMemory(bytes);
+                    var f = bundle.LoadAsset<Shader>("GooField");
+                    var c = bundle.LoadAsset<Shader>("GooComposite");
+                    if (f == null || c == null || !f.isSupported || !c.isSupported)
+                        Problem = "the shaders did not load or are not supported here";
+                    else
+                    {
+                        _field = new Material(f) { hideFlags = HideFlags.HideAndDontSave };
+                        _composite = new Material(c) { hideFlags = HideFlags.HideAndDontSave };
+                        _ok = true;
+                        // 0.7.0: without it, goo with a render queue is drawn last as before
+                        var pl = bundle.LoadAsset<Shader>("GooPlace");
+                        _place = pl != null && pl.isSupported && _composite.passCount > 1 ? pl : null;
+                        if (_place == null) GooPlugin.Log.LogWarning("The shader for render queues did not load; goo is drawn last");
+                        // 0.10.0: the water of a puddle source
+                        var pu = bundle.LoadAsset<Shader>("GooPuddle");
+                        PuddleShader = pu != null && pu.isSupported ? pu : null;
+                        if (PuddleShader == null) GooPlugin.Log.LogWarning("The puddle shader did not load; puddles are not drawn");
+                        var rt = bundle.LoadAsset<Shader>("GooRainTrail");
+                        RainTrailShader = rt != null && rt.isSupported ? rt : null;
+                        if (RainTrailShader == null) GooPlugin.Log.LogWarning("The rain trail shader did not load; rain is drawn without trails");
+                        // 0.11.0: splash pictures and wet patches
+                        var sp = bundle.LoadAsset<Shader>("GooRainSplash");
+                        RainSplashShader = sp != null && sp.isSupported ? sp : null;
+                        var wp = bundle.LoadAsset<Shader>("GooWetPatch");
+                        WetPatchShader = wp != null && wp.isSupported ? wp : null;
+                        var bs = bundle.LoadAsset<Shader>("GooBubble");
+                        BubbleShader = bs != null && bs.isSupported ? bs : null;
+                        if (BubbleShader == null) GooPlugin.Log.LogWarning("The bubble shader did not load; bubbles are not drawn");
+                        RainAtlas = bundle.LoadAsset<Texture2D>("RainAtlas");
+                        if (RainAtlas != null) { RainAtlas.wrapMode = TextureWrapMode.Clamp; RainAtlas.hideFlags = HideFlags.DontUnloadUnusedAsset; }
+                        if (RainSplashShader == null || WetPatchShader == null || RainAtlas == null) GooPlugin.Log.LogWarning("Rain splash pictures did not load; rain is drawn without splashes or wet patches");
+                        else GooPlugin.Log.LogInfo("Splash pictures by Michael Dashow (mdashow.itch.io) and Applesplosion, CC BY 4.0");
+                    }
+                    bundle.Unload(false);
+                }
+            }
+            catch (System.Exception e) { Problem = e.Message; }
+            if (!_ok) GooPlugin.Log.LogError("Cannot draw: " + Problem);
+            return _ok;
+        }
+
+        public void Clear() { Count = 0; }
+
+        public void Add(ref Splat s, int em)
+        {
+            if (Count >= Splats.Length) { System.Array.Resize(ref Splats, Splats.Length * 2); System.Array.Resize(ref Em, Splats.Length); }
+            Em[Count] = (short)em;
+            Splats[Count++] = s;
+        }
+
+        public void Add(Splat[] a, short[] em, int n)
+        {
+            if (Count + n > Splats.Length)
+            {
+                int to = Splats.Length;
+                while (Count + n > to) to *= 2;
+                System.Array.Resize(ref Splats, to); System.Array.Resize(ref Em, to);
+            }
+            System.Array.Copy(a, 0, Splats, Count, n);
+            System.Array.Copy(em, 0, Em, Count, n);
+            Count += n;
+        }
+
+        /// <summary>
+        /// Sends this frame's splats to the graphics card, once per frame. `emitters`, `lookOf`: the look each source's
+        /// goo is drawn with (lookOf(-1): goo without a source).
+        /// </summary>
+        public void Upload(int emitters, System.Func<int, GooLook> lookOf)
+        {
+            Group(emitters, lookOf);
+            Placers1();
+            if (!_ok || Count == 0) return;
+            if (_split) { UploadBatches(); return; }
+            if (_buffer == null || _buffer.count < Count)
+            {
+                _buffer?.Release();
+                _buffer = new ComputeBuffer(Mathf.NextPowerOfTwo(Mathf.Max(4096, Count)), 64);
+            }
+            _buffer.SetData(Splats, 0, 0, Count);
+        }
+
+        /// <summary>The studio camera, kept ready: the command buffer on it, its depth texture on.</summary>
+        public void Attach(Camera cam)
+        {
+            if (cam != _cam)
+            {
+                if (_cam != null && _cb != null) _cam.RemoveCommandBuffer(At, _cb);
+                _cam = cam;
+                if (_cb == null) _cb = new CommandBuffer { name = GooPlugin.Name };
+                if (_cam != null) _cam.AddCommandBuffer(At, _cb);
+            }
+            if (_cam != null && (_cam.depthTextureMode & DepthTextureMode.Depth) == 0)
+                _cam.depthTextureMode |= DepthTextureMode.Depth;
+        }
+
+        /// <summary>
+        /// Radius in field pixels below which a thread is cut to dashes. The cut is at (1 - d2)^2 = iso, so the
+        /// higher that is, the narrower the part that is left; it must be nearly two pixels wide.
+        /// </summary>
+        public static float MinPixels(float iso) => 0.95f / Mathf.Sqrt(Mathf.Max(0.05f, 1f - Mathf.Sqrt(Mathf.Clamp(iso, 0.01f, 0.95f))));
+
+        public bool Draws(Camera cam) => cam != null && cam == _cam;
+
+        /// <summary>Which sources look alike; their splats sorted into batches when more than one look has goo.</summary>
+        private void Group(int emitters, System.Func<int, GooLook> lookOf)
+        {
+            if (_batchOf.Length < emitters + 1) _batchOf = new int[emitters + 9];
+            _nb = 0;
+            for (int em = -1; em < emitters; em++)
+            {
+                var look = lookOf(em);
+                int b = 0;
+                while (b < _nb && !_batches[b].Look.Same(look)) b++;
+                if (b == _nb)
+                {
+                    if (_nb == _batches.Count) _batches.Add(new Batch());
+                    _batches[_nb].Look.CopyFrom(look);
+                    _batches[_nb].N = 0;
+                    _nb++;
+                }
+                _batchOf[em + 1] = b;
+            }
+            if (_fill.Length < _nb) _fill = new int[_nb * 2];
+            for (int b = 0; b < _nb; b++) _fill[b] = 0;
+            for (int i = 0; i < Count; i++) _fill[BatchOf(Em[i])]++;
+            int used = 0, only = 0;
+            for (int b = 0; b < _nb; b++) if (_fill[b] > 0) { used++; only = b; }
+            _split = used > 1;
+            _only = only;
+            // one look with goo: drawn as before, from Splats, with that look
+            _one.CopyFrom(_nb > 0 ? _batches[only].Look : lookOf(-1));
+            if (!_split) return;
+            for (int b = 0; b < _nb; b++)
+            {
+                var x = _batches[b];
+                if (x.S.Length < _fill[b]) x.S = new Splat[Mathf.NextPowerOfTwo(_fill[b])];
+                x.N = 0;
+            }
+            for (int i = 0; i < Count; i++)
+            {
+                var x = _batches[BatchOf(Em[i])];
+                x.S[x.N++] = Splats[i];
+            }
+        }
+
+        private int BatchOf(int em) => em + 1 >= 0 && em + 1 < _batchOf.Length ? _batchOf[em + 1] : 0;
+
+        /// <summary>A renderer for each batch with goo whose look has a render queue, its bounds the goo's; the rest none.</summary>
+        private void Placers1()
+        {
+            for (int b = 0; b < _batches.Count; b++)
+            {
+                var x = _batches[b];
+                bool want = _ok && b < _nb && Queued(x.Look) && (_split ? _fill[b] > 0 : b == _only && Count > 0);
+                if (!want)
+                {
+                    if (x.Placer != null) { x.Placer.Kill(); x.Placer = null; }
+                    continue;
+                }
+                if (x.Placer == null) x.Placer = GooPlacer.Make(_place);
+                x.Placer.SetBox(_split ? Box(x.S, x.N) : Box(Splats, Count));
+            }
+        }
+
+        private static Bounds Box(Splat[] s, int n)
+        {
+            Vector3 lo = new Vector3(1e9f, 1e9f, 1e9f), hi = -lo;
+            for (int i = 0; i < n; i++)
+            {
+                Vector3 p = s[i].pos;
+                float r = s[i].radius;
+                lo = Vector3.Min(lo, p - new Vector3(r, r, r));
+                hi = Vector3.Max(hi, p + new Vector3(r, r, r));
+            }
+            if (n == 0) lo = hi = Vector3.zero;
+            var b = new Bounds();
+            b.SetMinMax(lo, hi);
+            return b;
+        }
+
+        /// <summary>The early command buffer, on the goo's camera; made only when some goo has a render queue.</summary>
+        private CommandBuffer EarlyCb()
+        {
+            if (_cbEarly == null) _cbEarly = new CommandBuffer { name = GooPlugin.Name + " (queued)" };
+            if (_earlyCam != _cam)
+            {
+                if (_earlyCam != null) _earlyCam.RemoveCommandBuffer(Early, _cbEarly);
+                _earlyCam = _cam;
+                if (_cam != null) _cam.AddCommandBuffer(Early, _cbEarly);
+            }
+            return _cbEarly;
+        }
+
+        private void UploadBatches()
+        {
+            for (int b = 0; b < _nb; b++)
+            {
+                var x = _batches[b];
+                if (x.N == 0) continue;
+                if (x.Buf == null || x.Buf.count < x.N)
+                {
+                    x.Buf?.Release();
+                    x.Buf = new ComputeBuffer(Mathf.NextPowerOfTwo(Mathf.Max(1024, x.N)), 64);
+                }
+                x.Buf.SetData(x.S, 0, 0, x.N);
+                if (x.Field == null) x.Field = new Material(_field) { hideFlags = HideFlags.HideAndDontSave };
+                if (x.Comp == null) x.Comp = new Material(_composite) { hideFlags = HideFlags.HideAndDontSave };
+            }
+        }
+
+        private void FindLight()
+        {
+            if (Time.realtimeSinceStartup < _nextLight && _lightSeen == GooSystem.ObjectsVersion && (_light == null || _light.isActiveAndEnabled)) return;
+            _nextLight = Time.realtimeSinceStartup + 5f;
+            _lightSeen = GooSystem.ObjectsVersion;
+            _light = null;
+            float best = 0f;
+            foreach (var l in Object.FindObjectsOfType<Light>())
+            {
+                if (l.type != LightType.Directional || !l.isActiveAndEnabled) continue;
+                float v = l.intensity * l.color.maxColorComponent;
+                if (v > best) { best = v; _light = l; }
+            }
+        }
+
+        /// <summary>
+        /// Records the drawing for this one render. Called from onPreRender. `scene`: how fine the field is worked out
+        /// (FieldScale, AutoDetail); the rest of the look is each source's.
+        /// </summary>
+        public void Record(Camera cam, GooLook scene, BubbleDraw bubbles)
+        {
+            _cb.Clear();
+            if (_cbEarly != null) _cbEarly.Clear();
+            foreach (var x in _batches) if (x.Placer != null) x.Placer.Hide();
+            GoneBatches = 0;
+            if (!_ok || (Count == 0 && !bubbles.Any)) return;
+            Vector3 v; Color light;
+            LightFor(cam, out v, out light);
+            if (Count > 0) RecordGoo(cam, scene, v, light);
+            if (bubbles.Any) bubbles.Record(_cb, v, light);
+        }
+
+        /// <summary>The light goo and bubbles are drawn with: its direction as the camera sees it, and its colour.</summary>
+        private void LightFor(Camera cam, out Vector3 v, out Color light)
+        {
+            FindLight();
+            Vector3 toLight = _light != null ? -_light.transform.forward : (cam.transform.up - cam.transform.forward);
+            // light from behind the camera keeps anime goo readable
+            v = cam.worldToCameraMatrix.MultiplyVector(toLight.normalized);
+            v.z = Mathf.Max(v.z, 0.35f);
+            v = (v + new Vector3(-0.25f, 0.45f, 0.3f)).normalized;
+            light = _light != null ? _light.color * Mathf.Min(_light.intensity, 1.2f) : Color.white;
+            Color amb = RenderSettings.ambientLight;
+            light = new Color(Mathf.Clamp(light.r * 0.8f + amb.r * 0.4f, 0f, 1.15f), Mathf.Clamp(light.g * 0.8f + amb.g * 0.4f, 0f, 1.15f), Mathf.Clamp(light.b * 0.8f + amb.b * 0.4f, 0f, 1.15f), 1f);
+        }
+
+        private void RecordGoo(Camera cam, GooLook scene, Vector3 v, Color light)
+        {
+            if (!_split && _one.Opacity <= 0.001f) return;
+
+            Vector4 rect;
+            if (!ScreenRect(cam, Splats, Count, out rect)) return;
+
+            float res = Mathf.Clamp(scene.FieldScale, 0.25f, 1f);
+            // much of the screen is goo: a coarser field, on screen only. Pictures and exports are always full
+            if (scene.AutoDetail > 0.5f && cam.targetTexture == null && Time.captureFramerate == 0)
+            {
+                float area = Mathf.Max(0.01f, (rect.z - rect.x) * (rect.w - rect.y));
+                float want = res * Mathf.Clamp(Mathf.Sqrt(0.12f / area), 0.45f, 1f);
+                // every change of size moves all edges a little: only now and then, and only for a clear gain
+                if (Mathf.Abs(want - _auto) > 0.12f && Time.realtimeSinceStartup > _nextAuto) { _auto = want; _nextAuto = Time.realtimeSinceStartup + 1f; }
+                res = Mathf.Min(res, _auto);
+            }
+            int w = Mathf.Max(16, Mathf.RoundToInt(cam.pixelWidth * res));
+            int h = Mathf.Max(16, Mathf.RoundToInt(cam.pixelHeight * res));
+            LastW = w; LastH = h;
+
+            if (!_split)
+            {
+                Batch1(cam, Splats, Count, _buffer, _field, _composite, _one, rect, w, h, v, light, _only < _nb ? _batches[_only].Placer : null);
+                return;
+            }
+            // looks apart: each its own field, the furthest first, so the nearer goo is drawn over it
+            _order.Clear();
+            Matrix4x4 vm = cam.worldToCameraMatrix;
+            for (int b = 0; b < _nb; b++)
+            {
+                var x = _batches[b];
+                if (x.N == 0 || x.Buf == null || x.Look.Opacity <= 0.001f) continue;
+                float d = 0f;
+                int k = 0;
+                for (int i = 0; i < x.N; i += 8, k++) d -= vm.MultiplyPoint3x4(x.S[i].pos).z;
+                x.Depth = d / Mathf.Max(1, k);
+                _order.Add(x);
+            }
+            _order.Sort((a, b) => b.Depth.CompareTo(a.Depth));
+            foreach (var x in _order)
+            {
+                Vector4 r;
+                if (!ScreenRect(cam, x.S, x.N, out r)) continue;
+                Batch1(cam, x.S, x.N, x.Buf, x.Field, x.Comp, x.Look, r, w, h, v, light, x.Placer);
+            }
+        }
+
+        /// <summary>
+        /// One field and its cut into goo, with one look. With a placer (the look has a render queue) the goo is cut into
+        /// an image and a depth image before the opaque pass, and the placer lays them over the screen at its queue.
+        /// </summary>
+        private void Batch1(Camera cam, Splat[] splats, int count, ComputeBuffer buffer, Material field, Material composite, GooLook k, Vector4 rect, int w, int h, Vector3 v, Color light, GooPlacer placer)
+        {
+            bool placed = placer != null && Queued(k);
+            var cb = placed ? EarlyCb() : _cb;
+            RenderTexture img = null, dep = null;
+            bool depth = k.WriteDepth > 0.5f;
+            if (placed)
+            {
+                placer.Pick(cam.pixelWidth, cam.pixelHeight, out img, out dep);
+                cb.SetRenderTarget(img);
+                cb.ClearRenderTarget(false, true, Color.clear);
+                cb.SetRenderTarget(dep);
+                cb.ClearRenderTarget(false, true, new Color(1e6f, 0f, 0f, 0f));
+            }
+            field.SetBuffer("_Splats", buffer);
+            field.SetFloat("_GooBias", k.Bias);
+            field.SetFloat("_GooRange", k.MergeRange);
+            field.SetFloat("_GooXray", TestXray);
+            field.SetFloat("_GooMin", MinPixels(k.Iso) * 2f / (Mathf.Abs(cam.projectionMatrix.m11) * h));
+            // depths are stored relative to the goo: half floats are too coarse for whole distances
+            float depthRef = 0f;
+            Matrix4x4 vm = cam.worldToCameraMatrix;
+            for (int i = 0; i < count; i += 16) depthRef -= vm.MultiplyPoint3x4(splats[i].pos).z;
+            depthRef /= (count + 15) / 16;
+            field.SetFloat("_GooDepthRef", depthRef);
+            composite.SetFloat("_GooDepthRef", depthRef);
+            k.Apply(composite);
+            composite.SetVector("_LightDirView", v);
+            composite.SetColor("_SceneLight", light);
+            composite.SetVector("_GooRect", rect);
+            composite.SetFloat("_GooFade", k.Opacity);
+            // slopes are per texel: the same relief at any resolution
+            composite.SetFloat("_Relief", k.Relief * h / 960f);
+            composite.SetFloat("_LineWidth", k.LineWidth * h / 960f);
+            composite.SetVector(TexelId, new Vector4(1f / w, 1f / h, w, h));
+            composite.SetFloat("_RimWidth", k.RimWidth * h / 960f);
+            composite.SetFloat("_GlowWidth", k.GlowWidth * h / 960f);
+            composite.SetFloat("_Contour", k.Contour);
+            // the halo reaches past the goo itself
+            if (k.Glow > 0.001f)
+            {
+                float gy = k.GlowWidth / 960f + 2f / h, gx = gy * h / w;
+                composite.SetVector("_GooRect", new Vector4(Mathf.Max(0f, rect.x - gx), Mathf.Max(0f, rect.y - gy), Mathf.Min(1f, rect.z + gx), Mathf.Min(1f, rect.w + gy)));
+            }
+            // 0.13.0: goo that turns see-through: how much of it is gone goes into a third image, only when there is any
+            bool gone = false;
+            for (int i = 0; i < count && !gone; i++) gone = splats[i].hole < 0f;
+            composite.SetFloat("_GooHasGone", gone ? 1f : 0f);
+            if (gone) GoneBatches++;
+
+            int verts = count * 6;
+            for (int layer = 1; layer >= 0; layer--)
+            {
+                int near = layer == 1 ? NearPool : NearStr, fid = layer == 1 ? FieldPool : FieldStr;
+                cb.GetTemporaryRT(near, w, h, 0, FilterMode.Point, RenderTextureFormat.RFloat, RenderTextureReadWrite.Linear);
+                cb.GetTemporaryRT(fid, w, h, 0, FilterMode.Bilinear, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear);
+                int col = layer == 1 ? ColPool : ColStr;
+                cb.GetTemporaryRT(col, w, h, 0, FilterMode.Bilinear, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear);
+                cb.SetRenderTarget(near);
+                cb.ClearRenderTarget(false, true, new Color(1e6f, 0f, 0f, 0f));
+                cb.DrawProcedural(Matrix4x4.identity, field, layer * 2, MeshTopology.Triangles, verts, 1);
+                cb.SetGlobalTexture(NearId, near);
+                int gid = layer == 1 ? GonePool : GoneStr;
+                if (gone)
+                {
+                    cb.GetTemporaryRT(gid, w, h, 0, FilterMode.Bilinear, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear);
+                    _three[0] = fid; _three[1] = col; _three[2] = gid;
+                    cb.SetRenderTarget(_three, fid);
+                }
+                else
+                {
+                    _two[0] = fid; _two[1] = col;
+                    cb.SetRenderTarget(_two, fid);
+                }
+                cb.ClearRenderTarget(false, true, Color.clear);
+                cb.DrawProcedural(Matrix4x4.identity, field, layer * 2 + 1, MeshTopology.Triangles, verts, 1);
+                cb.SetGlobalTexture(FieldId, fid);
+                cb.SetGlobalTexture(ColId, col);
+                if (gone) cb.SetGlobalTexture(GoneId, gid);
+                if (!placed)
+                {
+                    cb.SetRenderTarget(BuiltinRenderTextureType.CameraTarget);
+                    cb.DrawProcedural(Matrix4x4.identity, composite, 0, MeshTopology.Triangles, 6, 1);
+                }
+                else
+                {
+                    // the same cut, into the image; premultiplied, so laid over the scene later it is the same
+                    cb.SetRenderTarget(img);
+                    cb.DrawProcedural(Matrix4x4.identity, composite, 0, MeshTopology.Triangles, 6, 1);
+                    if (depth)
+                    {
+                        cb.SetRenderTarget(dep);
+                        cb.DrawProcedural(Matrix4x4.identity, composite, 1, MeshTopology.Triangles, 6, 1);
+                    }
+                }
+                cb.ReleaseTemporaryRT(near);
+                cb.ReleaseTemporaryRT(fid);
+                cb.ReleaseTemporaryRT(col);
+                if (gone) cb.ReleaseTemporaryRT(gid);
+            }
+            if (placed) placer.Show(cam, rect, img, dep, Mathf.RoundToInt(k.Queue), depth);
+        }
+
+        /// <summary>The part of the screen the goo is in, 0..1; false when none of it is in view.</summary>
+        private bool ScreenRect(Camera cam, Splat[] splats, int count, out Vector4 rect)
+        {
+            Matrix4x4 vp = cam.projectionMatrix * cam.worldToCameraMatrix;
+            float fy = Mathf.Abs(cam.projectionMatrix.m11), fx = Mathf.Abs(cam.projectionMatrix.m00);
+            float x0 = 1f, y0 = 1f, x1 = -1f, y1 = -1f;
+            for (int i = 0; i < count; i++)
+            {
+                Vector3 p = splats[i].pos;
+                float cw = vp.m30 * p.x + vp.m31 * p.y + vp.m32 * p.z + vp.m33;
+                if (cw < 0.01f) continue;
+                float cx = (vp.m00 * p.x + vp.m01 * p.y + vp.m02 * p.z + vp.m03) / cw;
+                float cy = (vp.m10 * p.x + vp.m11 * p.y + vp.m12 * p.z + vp.m13) / cw;
+                float r = splats[i].radius / cw;
+                if (cx - r * fx < x0) x0 = cx - r * fx;
+                if (cx + r * fx > x1) x1 = cx + r * fx;
+                if (cy - r * fy < y0) y0 = cy - r * fy;
+                if (cy + r * fy > y1) y1 = cy + r * fy;
+            }
+            x0 = Mathf.Clamp(x0, -1f, 1f); x1 = Mathf.Clamp(x1, -1f, 1f);
+            y0 = Mathf.Clamp(y0, -1f, 1f); y1 = Mathf.Clamp(y1, -1f, 1f);
+            rect = new Vector4(x0 * 0.5f + 0.5f, y0 * 0.5f + 0.5f, x1 * 0.5f + 0.5f, y1 * 0.5f + 0.5f);
+            return x1 > x0 && y1 > y0;
+        }
+
+        public void Dispose()
+        {
+            if (_cam != null && _cb != null) _cam.RemoveCommandBuffer(At, _cb);
+            if (_earlyCam != null && _cbEarly != null) _earlyCam.RemoveCommandBuffer(Early, _cbEarly);
+            _cam = null; _earlyCam = null;
+            _buffer?.Release();
+            _buffer = null;
+            foreach (var x in _batches)
+            {
+                x.Buf?.Release(); x.Buf = null;
+                if (x.Field != null) Object.Destroy(x.Field);
+                if (x.Comp != null) Object.Destroy(x.Comp);
+                x.Field = x.Comp = null;
+                if (x.Placer != null) { x.Placer.Kill(); x.Placer = null; }
+            }
+        }
+    }
+
+    /// <summary>How the goo looks: one per goo source (0.5.0; before, one per scene).</summary>
+    internal class GooLook
+    {
+        public float Opacity = 1f, FieldScale = 1f, AutoDetail = 1f, Bias = 0.004f, MergeRange = 0.02f;
+        public float Iso = 0.32f, EdgeSoft = 0.06f, Relief = 9f, LineWidth = 1.6f, LineAlpha;
+        public float AlphaHead = 0.97f, AlphaTail = 0.45f, Fresnel = 0.35f, FresnelPow = 2f;
+        public float DepthRelief = 0.55f;
+        public float Shade = 0.7f, Spec = 1f, SpecSize = 0.035f, Light = 0.35f;
+        public Color Head = Color.white, Tail = new Color(1.06f, 1.04f, 1.0f);
+        public Color ShadeCol = new Color(0.80f, 0.77f, 0.80f), Line = new Color(0.2f, 0.12f, 0.12f), SpecCol = Color.white;
+        /// <summary>0.13.0, clear liquid (juice): an inside with hardly any fill, a bright line inside the edge, big hard
+        /// highlights on what is thick, and a faint halo. All 0: as before.</summary>
+        public float Clarity, Rim, RimWidth = 2f, Glint, GlintSize = 0.12f, Glow, GlowWidth = 6f, Contour;
+        /// <summary>0.7.0: render queue the goo is sorted at; below 0: last, after everything see-through (as before).</summary>
+        public float Queue = -1f;
+        /// <summary>0.7.0, with a queue: solid goo hides what is drawn after it behind it.</summary>
+        public float WriteDepth = 1f;
+
+        public GooLook Clone() => (GooLook)MemberwiseClone();
+
+        public void CopyFrom(GooLook o)
+        {
+            Opacity = o.Opacity; FieldScale = o.FieldScale; AutoDetail = o.AutoDetail; Bias = o.Bias; MergeRange = o.MergeRange;
+            Iso = o.Iso; EdgeSoft = o.EdgeSoft; Relief = o.Relief; LineWidth = o.LineWidth; LineAlpha = o.LineAlpha;
+            AlphaHead = o.AlphaHead; AlphaTail = o.AlphaTail; Fresnel = o.Fresnel; FresnelPow = o.FresnelPow;
+            DepthRelief = o.DepthRelief; Shade = o.Shade; Spec = o.Spec; SpecSize = o.SpecSize; Light = o.Light;
+            Head = o.Head; Tail = o.Tail; ShadeCol = o.ShadeCol; Line = o.Line; SpecCol = o.SpecCol;
+            Queue = o.Queue; WriteDepth = o.WriteDepth;
+            Clarity = o.Clarity; Rim = o.Rim; RimWidth = o.RimWidth; Glint = o.Glint; GlintSize = o.GlintSize; Glow = o.Glow; GlowWidth = o.GlowWidth; Contour = o.Contour;
+        }
+
+        /// <summary>
+        /// Drawn alike: goo of sources that look the same melts together in one field. How fine the field is
+        /// (FieldScale, AutoDetail) is the scene's, and not compared.
+        /// </summary>
+        public bool Same(GooLook o)
+        {
+            return o == this || (Opacity == o.Opacity && Bias == o.Bias && MergeRange == o.MergeRange && Iso == o.Iso && EdgeSoft == o.EdgeSoft
+                && Relief == o.Relief && LineWidth == o.LineWidth && LineAlpha == o.LineAlpha && AlphaHead == o.AlphaHead && AlphaTail == o.AlphaTail
+                && Fresnel == o.Fresnel && FresnelPow == o.FresnelPow && DepthRelief == o.DepthRelief && Shade == o.Shade && Spec == o.Spec
+                && SpecSize == o.SpecSize && Light == o.Light && Head == o.Head && Tail == o.Tail && ShadeCol == o.ShadeCol && Line == o.Line && SpecCol == o.SpecCol
+                && Clarity == o.Clarity && Rim == o.Rim && RimWidth == o.RimWidth && Glint == o.Glint && GlintSize == o.GlintSize && Glow == o.Glow && GlowWidth == o.GlowWidth && Contour == o.Contour
+                && Queue == o.Queue && WriteDepth == o.WriteDepth);
+        }
+
+        public void Apply(Material m)
+        {
+            m.SetFloat("_Iso", Iso); m.SetFloat("_EdgeSoft", EdgeSoft);
+            m.SetVector("_ColHead", Head); m.SetVector("_ColTail", Tail); m.SetColor("_ColShade", ShadeCol);
+            m.SetColor("_ColLine", Line); m.SetColor("_ColSpec", SpecCol);
+            m.SetFloat("_AlphaHead", AlphaHead); m.SetFloat("_AlphaTail", AlphaTail);
+            m.SetFloat("_Fresnel", Fresnel); m.SetFloat("_FresnelPow", FresnelPow);
+            m.SetFloat("_Shade", Shade); m.SetFloat("_SpecAmount", Spec); m.SetFloat("_SpecSize", SpecSize);
+            m.SetFloat("_LineAlpha", LineAlpha); m.SetFloat("_DepthRelief", DepthRelief); m.SetFloat("_Light", Light);
+            m.SetFloat("_Clarity", Clarity); m.SetFloat("_Rim", Rim); m.SetFloat("_Glint", Glint); m.SetFloat("_GlintSize", GlintSize); m.SetFloat("_Glow", Glow);
+        }
+
+        // what a shader preset holds: all of the look but how fine it is worked out and how far it lies off surfaces
+        private static readonly System.Reflection.FieldInfo[] PresetFields = System.Array.FindAll(typeof(GooLook).GetFields(BindingFlags.Instance | BindingFlags.Public),
+            f => f.Name != "FieldScale" && f.Name != "AutoDetail" && f.Name != "Bias" && f.Name != "Queue" && f.Name != "WriteDepth" && (f.FieldType == typeof(float) || f.FieldType == typeof(Color)));
+
+        /// <summary>The look as numbers, named as in scenes (look.Name, look.Name.r ...).</summary>
+        public void ToNumbers(Dictionary<string, float> d)
+        {
+            foreach (var f in PresetFields)
+            {
+                if (f.FieldType == typeof(float)) { d["look." + f.Name] = (float)f.GetValue(this); continue; }
+                var c = (Color)f.GetValue(this);
+                d["look." + f.Name + ".r"] = c.r; d["look." + f.Name + ".g"] = c.g; d["look." + f.Name + ".b"] = c.b;
+            }
+        }
+
+        /// <summary>Takes the numbers that are there; the rest stays.</summary>
+        public void FromNumbers(Dictionary<string, float> d)
+        {
+            foreach (var f in PresetFields)
+            {
+                float v, g, b;
+                if (f.FieldType == typeof(float)) { if (d.TryGetValue("look." + f.Name, out v)) f.SetValue(this, v); }
+                else if (d.TryGetValue("look." + f.Name + ".r", out v) && d.TryGetValue("look." + f.Name + ".g", out g) && d.TryGetValue("look." + f.Name + ".b", out b))
+                    f.SetValue(this, new Color(v, g, b, 1f));
+            }
+        }
+
+        /// <summary>0 anime CG, 1 manga ink, 2 soft glossy.</summary>
+        public void Preset(int kind)
+        {
+            var d = new GooLook();
+            EdgeSoft = kind == 2 ? 0.35f : d.EdgeSoft;
+            AlphaHead = kind == 2 ? 0.85f : d.AlphaHead;
+            AlphaTail = kind == 1 ? 0.8f : kind == 2 ? 0.3f : d.AlphaTail;
+            Shade = kind == 1 ? 0f : d.Shade;
+            Spec = kind == 1 ? 0f : d.Spec;
+            SpecSize = kind == 2 ? 0.06f : d.SpecSize;
+            LineAlpha = kind == 1 ? 0.9f : 0f;
+            Light = kind == 1 ? 0f : d.Light;
+        }
+    }
+}

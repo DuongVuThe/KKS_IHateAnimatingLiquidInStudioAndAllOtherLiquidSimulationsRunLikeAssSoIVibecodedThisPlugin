@@ -1,0 +1,1 @@
+Copy the game's DLLs named in KKS_IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIVibecodedThisPlugin.csproj here (from the game's KoikatsuSunshine_Data\Managed and BepInEx folders). They are not part of this repository.
