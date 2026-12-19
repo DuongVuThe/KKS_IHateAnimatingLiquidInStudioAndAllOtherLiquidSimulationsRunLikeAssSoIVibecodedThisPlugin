@@ -4,8 +4,6 @@ A Koikatsu Sunshine Studio (CharaStudio) plugin for stringy, sticky, dripping go
 
 It is not a real fluid simulation. The goo is a set of strings made of small blobs that stretch, thin out, gather into heads and snap, stick to skin and items, and pile up in slow heaps. It is drawn flat in one pass, so it stays fast enough to animate in Studio.
 
-Formerly called String Goo.
-
 ## What it can do
 
 - **Goo sources:** add a source to any item or character and choose goo, rain (a shower) or a puddle (a bath).
@@ -35,15 +33,6 @@ Open the window in Studio with **Ctrl+Alt+G** (you can change it in the BepInEx 
 ## Install
 
 Copy `KKS_IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIVibecodedThisPlugin.dll` to `BepInEx/plugins`.
-
-Scenes made with String Goo still load, because the plugin keeps its old ID (`studio.string.goo`).
-
-## Build
-
-1. Copy the game DLLs listed in the `.csproj` into `lib/` (from the game's `KoikatsuSunshine_Data/Managed` folder and from BepInEx), or pass another folder with `-p:GameLib=<folder>`.
-2. Run `dotnet build -c Release`. The DLL is written to `bin/`.
-
-The shaders live in `unity/` (a Unity 5.6.2f1 project). The built shader bundle, `build/stringgoo.unity3d`, is already included and is embedded in the DLL. Run `build.ps1 -unity <path to Unity.exe>` only if you change a shader.
 
 ## Credits
 
