@@ -63,6 +63,9 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             var go = new GameObject("GooWindow");
             DontDestroyOnLoad(go);
             Instance = go.AddComponent<GooWindow>();
+            Instance.Paint.PairStill = GooPlugin.PairStill.Value;
+            Instance.Paint.PairBend = GooPlugin.PairBend.Value;
+            Instance.Paint.PairSwing = GooPlugin.PairSwing.Value;
         }
 
         private bool OverWindow => Visible && _rect.Contains(new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y));
@@ -75,10 +78,32 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             if (Selected == null && sys.Emitters.Count > 0) Selected = sys.Emitters[0];
             Listed(sys);
             bool over = OverWindow;
+            if (_undoFrame != Time.frameCount && TakesUndo) { _undoFrame = Time.frameCount; UndoStroke(sys); }
             Paint.Update(sys, Selected, over || !Visible);
-            CameraGuard.SetSuspended(over || _held || _sizing || (Paint.On && Visible && Paint.HasHit));
+            CameraGuard.SetSuspended(over || _held || _sizing || (Visible && Paint.TakesMouse));
             if (Visible) WindowBlocker.Cover(_rect); else WindowBlocker.Hide();
             Arrows(sys);
+        }
+
+        private int _undoFrame = -1;
+
+        /// <summary>0.19.0: Ctrl+Z takes back a stroke of the brush now (Studio's own undo then waits).</summary>
+        internal bool TakesUndo
+        {
+            get
+            {
+                if (_undoFrame == Time.frameCount) return true;
+                var sys = GooSystem.Instance;
+                if (!Visible || !Paint.On || sys == null || (sys.Strokes.Count == 0 && !Paint.Drawing) || sys.Rec.Playing(sys)) return false;
+                if (!Input.GetKeyDown(KeyCode.Z) || !(Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl))) return false;
+                return !Input.GetKey(KeyCode.LeftShift) && !Input.GetKey(KeyCode.RightShift) && !Singleton<Studio.Studio>.Instance.isInputNow;
+            }
+        }
+
+        internal void UndoStroke(GooSystem sys)
+        {
+            string was = Paint.Undo(sys);
+            _status = was != null ? "Undid the last " + was + "." : "No stroke to undo.";
         }
 
         private int _listed;
@@ -491,13 +516,13 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                     break;
                 case 1 when Selected.IsPuddle:
                     Group(Selected, "Puddle", "PUDDLE", "A thin plane of liquid at the source item, across its axis (on a -Y axis it lies flat, the item's up being its up): a puddle with a rounded, uneven edge, or a rectangle (lay it over a bath for bath water). Its colour and see-through are on the Look page.");
-                    Group(Selected, "Waves", "WAVES", "It ripples where goo or rain falls into it (sources with Falls into puddles on, Landing page) and where the bodies on its Surfaces page cross it.");
+                    Group(Selected, "Waves", "WAVES", "It ripples where goo or rain falls into it (sources with Falls into puddles on, Landing page) and where the bodies on its Surfaces page cross it: the faster they go, the higher the waves, and hard hits splash.");
                     break;
                 case 1:
                     Group(Selected, "Pour", "POUR", "A steady flow while POUR is on: how fast, how much and how thick.");
                     Group(Selected, "Squirt", "SQUIRT", "SQUIRT: a few strong pulses, one after the other.");
                     Group(Selected, "Burst", "BURST", "BURST: one big load at once that tears into strings as it flies.");
-                    Group(Selected, "Fade burst", "FADE BURST", "FADE BURST: a burst that slowly turns see-through and is gone, and can pass through everything. With Keeps its shape on it is juice: crooked strands that shoot out and hang in the air, with Spread angle, Unevenness, Duration and Root cling from BURST above. Off: the same goo as BURST. Keys for it from a movement: Timeline page.");
+                    Group(Selected, "Fade burst", "FADE BURST", "FADE BURST: a burst that slowly turns see-through and is gone, and can pass through everything. With Keeps its shape on it is juice: crooked strands that shoot out, fly on and break up, with Spread angle, Unevenness and Duration from BURST above. Off: the same goo as BURST. Keys for it from a movement: Timeline page.");
                     Group(Selected, "Foam", "BUBBLES", "BUBBLES at the top: a batch of clear bubbles that grow, push one another and pop. They gather at the source, or fly off it when Stick to the source is off. Steady keeps them coming. How they look: Look page.");
                     break;
                 case 2:
@@ -664,12 +689,13 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             k.SpecSize = Slide("Highlight size", k.SpecSize, 0.005f, 0.2f, d.SpecSize, "", LookId("SpecSize"), LookEm);
             k.Relief = Slide("Relief", k.Relief, 0, 30, d.Relief, "How round the goo looks", LookId("Relief"), LookEm);
             k.Light = Slide("Scene light", k.Light, 0, 1, d.Light, "How much the scene's light colours the goo", LookId("Light"), LookEm);
-            GooUI.Fold("CLEAR LIQUID", "For juice and other clear liquid, as it is drawn: hardly any fill, a bright line along its edge, big hard glints where it is thick, and a faint glow round it. The shader preset Love juice sets it all; everything at 0 = off.", () => LookReset("clear", "Clarity", "Rim", "RimWidth", "Glint", "GlintSize", "Glow", "GlowWidth", "Contour"));
+            GooUI.Fold("CLEAR LIQUID", "For juice and other clear liquid, as it is drawn: hardly any fill, a bright line along its edge, big hard glints where it is thick, and a faint glow round it. The shader preset Love juice sets it all; everything at 0 = off.", () => LookReset("clear", "Clarity", "Rim", "RimWidth", "Glint", "GlintSize", "Glow", "GlowWidth", "Contour", "Shine"));
             k.Clarity = Slide("Clear inside", k.Clarity, 0, 1, d.Clarity, "How much the fill goes, so that the skin behind shows; rim and glints stay", LookId("Clarity"), LookEm);
             k.Rim = Slide("Bright rim", k.Rim, 0, 1, d.Rim, "A bright line just inside the edge, brighter towards the light. Thin strands are all rim", LookId("Rim"), LookEm);
             k.RimWidth = Slide("Rim width", k.RimWidth, 0.5f, 8, d.RimWidth, "Pixels, in a picture 960 high", LookId("RimWidth"), LookEm);
             k.Glint = Slide("Glints", k.Glint, 0, 1, d.Glint, "Big hard highlights on drops and thick strands", LookId("Glint"), LookEm);
             k.GlintSize = Slide("Glint size", k.GlintSize, 0.02f, 0.5f, d.GlintSize, "", LookId("GlintSize"), LookEm);
+            k.Shine = Slide("Shine on thin goo", k.Shine, 0, 1, d.Shine, "A hard white light along the middle of a FADE BURST's strands and dashes, however thin they are", LookId("Shine"), LookEm);
             k.Glow = Slide("Glow", k.Glow, 0, 1, d.Glow, "A faint halo round it", LookId("Glow"), LookEm);
             k.GlowWidth = Slide("Glow width", k.GlowWidth, 1, 30, d.GlowWidth, "Pixels, in a picture 960 high", LookId("GlowWidth"), LookEm, null, 0.5f, 100f);
             k.Contour = Slide("Contour", k.Contour, 0, 1, d.Contour, "A soft dark line just outside the bright one: without it clear liquid is hard to see on pale skin. It has the outline's colour", LookId("Contour"), LookEm);
@@ -832,6 +858,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             if (pud) return;
             GooUI.Fold("PAINT", "Paint goo by hand onto what goo lands on and the floor, with the left mouse button.");
             Paint.On = GUILayout.Toggle(Paint.On, " Paint with the left mouse button");
+            if (Paint.On) GUILayout.Label("Camera: hold Ctrl and drag, or drag beside the body, or use the right and middle buttons. " + (Paint.Kind == 5 ? "It may be moved between the two clicks." : "The wheel over the body sets the size."), GooUI.Dim);
             GUILayout.BeginHorizontal();
             string[] kinds = { "Splat", "Drip line", "Strand", "Smear", "Erase", "Two points" };
             string[] tips = { "A splat with a web where you click", "A line of drops as you drag", "A thin strand as you drag", "A thin streak as you drag, like a smear of blood", "Takes goo away where you drag",
@@ -849,7 +876,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             }
             GUILayout.EndHorizontal();
             if (Paint.Kind == 6 || Paint.Kind == 7) GUILayout.Label("Juice hangs on where it is drawn and follows the skin. It is drawn with this source's look, so keep white goo in another source (+ New).", GooUI.Dim);
-            if (Paint.Kind == 5) GUILayout.Label(Paint.HasFirst ? "Now click the other place (right click: start again)." : "Click the first place, e.g. the upper lip.", GooUI.Warn);
+            if (Paint.Kind == 5) GUILayout.Label(Paint.HasFirst ? "Now click the other place (short right click: start again)." : "Click the first place, e.g. the upper lip.", GooUI.Warn);
+            if (Paint.Kind == 5) NewPairs();
             else Paint.Size = Slide("Size", Paint.Size, 0.2f, 4, 1, "How big a stroke is");
             if (Paint.Kind == 7)
             {
@@ -860,9 +888,40 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             if (Paint.Kind == 6 || Paint.Kind == 7) Paint.Uneven = Slide("Juice uneven", Paint.Uneven, 0, 1, 0.7f, "How much the strands swell into bellies and thin into necks along their way; 0 = the same all along", null, -1, null, 0f, 1f);
             if (Paint.Kind == 4) Paint.EraseOwn = GUILayout.Toggle(Paint.EraseOwn, new GUIContent(" Only this source", "Off: the eraser takes all goo; on: only the goo of the selected source"));
             sys.ProtectPaint = GUILayout.Toggle(sys.ProtectPaint, " Clear leaves painted goo");
+            GUILayout.BeginHorizontal();
+            bool could = GUI.enabled;
+            GUI.enabled = could && sys.Strokes.Count > 0;
+            if (GUILayout.Button(new GUIContent("Undo stroke" + (sys.Strokes.Count > 0 ? " (" + sys.Strokes.Count + ")" : ""), "Takes back what the brush did last, or puts back what it erased; the last 20 strokes. Ctrl+Z does the same while the brush is on"), GUILayout.Width(150f))) UndoStroke(sys);
+            GUI.enabled = could;
             if (GUILayout.Button("Clear painted goo too")) sys.ClearEverything();
+            GUILayout.EndHorizontal();
             if (e != null && e.IsGoo) Group(e, "Juice", "QUIVER", "Lets drawn juice and a fade burst that keeps its shape waver a little, only in the picture: they stay where they are.");
             Pairs(sys, e);
+        }
+
+        private const string StillTip = "On: a string is a curve between its two ends and nothing pushes it: set below how far it hangs and whether it swings. It still thins, snaps and forms again. It goes straight through whatever is between its ends. Off: goo with weight, flung about when the body moves";
+        private const string BendTip = "How far the middle hangs down, times the way between the two ends: 0 = straight, 0.1 = 1 cm on a string of 10 cm. All of it when the string is level, less when it slants, none when it is upright";
+        private const string SwingTip = "How much the middle trails behind when the body moves, and swings back: 0 = it goes with the body as if it were stiff";
+
+        /// <summary>What the next two-point string starts with.</summary>
+        private void NewPairs()
+        {
+            Paint.PairStill = GUILayout.Toggle(Paint.PairStill, new GUIContent(" New strings without physics (they keep their shape)", StillTip));
+            if (Paint.PairStill)
+            {
+                Paint.PairBend = Slide("Bends down", Paint.PairBend, 0f, 0.5f, 0.1f, BendTip, null, -1, null, 0f, 3f);
+                Paint.PairSwing = Slide("Swings", Paint.PairSwing, 0f, 1f, 0f, SwingTip, null, -1, null, 0f, 3f);
+            }
+            KeepPairs();
+        }
+
+        /// <summary>The next strings start as last set, also after Studio was closed.</summary>
+        private void KeepPairs()
+        {
+            if (Input.GetMouseButton(0)) return;
+            if (GooPlugin.PairStill.Value != Paint.PairStill) GooPlugin.PairStill.Value = Paint.PairStill;
+            if (GooPlugin.PairBend.Value != Paint.PairBend) GooPlugin.PairBend.Value = Paint.PairBend;
+            if (GooPlugin.PairSwing.Value != Paint.PairSwing) GooPlugin.PairSwing.Value = Paint.PairSwing;
         }
 
         private void Pairs(GooSystem sys, Emitter e)
@@ -900,6 +959,20 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             GUILayout.FlexibleSpace();
             TlButtons("pr_through", q.Id, q.Name + " pass through", q.Through ? 1f : 0f, false);
             GUILayout.EndHorizontal();
+            GUILayout.BeginHorizontal();
+            bool still = GUILayout.Toggle(q.Still, new GUIContent(" No physics (keeps its shape)", StillTip), GUILayout.Width(210f));
+            if (still != q.Still) { q.Still = Paint.PairStill = still; if (still) { Paint.PairBend = q.Bend; Paint.PairSwing = q.Swing; } KeepPairs(); }
+            GUILayout.FlexibleSpace();
+            TlButtons("pr_still", q.Id, q.Name + " no physics", q.Still ? 1f : 0f, false);
+            GUILayout.EndHorizontal();
+            if (q.Still)
+            {
+                float bend = Slide("Bends down", q.Bend, 0f, 0.5f, 0.1f, BendTip, "pr_bend", q.Id, null, 0f, 3f), swing = Slide("Swings", q.Swing, 0f, 1f, 0f, SwingTip, "pr_swing", q.Id, null, 0f, 3f);
+                // as last set by hand (a Timeline key moves the slider without that)
+                if (bend != q.Bend) q.Bend = Paint.PairBend = bend;
+                if (swing != q.Swing) q.Swing = Paint.PairSwing = swing;
+                KeepPairs();
+            }
             q.Strings = Mathf.RoundToInt(Slide("Strings", q.Strings, 1, GooPair.Most, 3, "How many strings run between the two places. They spread a little around each place and snap one after another", "pr_strings", q.Id, "F0", 1f, GooPair.Most));
             q.SnapsAt = Slide("Snaps at (cm)", q.SnapsAt * 100f, 0.5f, 30f, 5f, "How far apart the two places get before the strings snap: one after another, between 0.8 and 1.2 times this", "pr_snaps", q.Id) / 100f;
             q.FormsAt = Slide("Forms at (cm)", q.FormsAt * 100f, 0.1f, 5f, 1f, "New strings form when the two places come closer than this (at most 0.75 of Snaps at, or they would snap again at once)", "pr_forms", q.Id) / 100f;
@@ -959,7 +1032,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             }
             sys.SimSpeed = Slide("Goo speed", sys.SimSpeed, 0, 2, 1, "1 = natural speed", "simspeed", -1, null, 0f, 10f);
             sys.FollowScale = GUILayout.Toggle(sys.FollowScale, " Timescale also speeds up goo (off = goo keeps its speed)");
-            if (Mathf.Abs(Time.timeScale - 1f) > 0.005f) GUILayout.Label(sys.FollowScale ? "Timescale is " + Time.timeScale.ToString("0.##") + ": goo and animation run " + Time.timeScale.ToString("0.##") + " times as fast." : "Timescale is " + Time.timeScale.ToString("0.##") + " for the animation; goo keeps its natural speed.", GooUI.Dim);
+            // Timescale can be keyed, so the line is always there
+            LiveUI.LiveRow.Text(Mathf.Abs(Time.timeScale - 1f) <= 0.005f ? "Timescale is 1: goo and animation run at natural speed." : sys.FollowScale ? "Timescale is " + Time.timeScale.ToString("0.##") + ": goo and animation run " + Time.timeScale.ToString("0.##") + " times as fast." : "Timescale is " + Time.timeScale.ToString("0.##") + " for the animation; goo keeps its natural speed.", GooUI.Dim);
             float dur = TimelineClock.Duration;
             if (TimelineClock.Installed && dur > 0f)
             {
@@ -1048,11 +1122,15 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             if (Selected != null) Selected.MaxBlobs = n; else sys.Strands.MaxNodes = n;
         }
 
+        private readonly LiveUI.HeldValue _behind = new LiveUI.HeldValue();
+
         private void PageSpeed(GooSystem sys)
         {
             _c += (sys.MsBake - _c) * 0.05f; _st += (sys.MsStep - _st) * 0.05f; _dr += (sys.MsDraw - sys.MsMesh - _dr) * 0.05f; _me += (sys.MsMesh - _me) * 0.05f;
             GooUI.Fold("TIME", "Milliseconds a frame, averaged.");
-            if (sys.Speed < 0.95f) GUILayout.Label("This scene is too slow for goo to keep up on screen: it runs at " + (sys.Speed * 100f).ToString("F0") + " % of its speed. An export shows its full speed.", GooUI.Warn);
+            // the speed swings around the limit while a scene plays, so the line's place is always kept
+            float behind = _behind.Of(1f - sys.Speed);
+            LiveUI.LiveRow.Text(behind > 0.05f ? "This scene is too slow for goo to keep up on screen: it runs at " + ((1f - behind) * 100f).ToString("F0") + " % of its speed. An export shows its full speed." : "Goo keeps up with the scene.", behind > 0.05f ? GooUI.Warn : GooUI.Dim, 2);
             TimeRow("Colliders", _c.ToString("F2") + " ms");
             TimeRow("Strings and pool", _st.ToString("F2") + " ms");
             TimeRow("Draw list", _dr.ToString("F2") + " ms");
@@ -1118,7 +1196,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             { "Splash look", new[] { Pm.SprSize, Pm.SprHeight, Pm.SprCrown, Pm.SprVary, Pm.SprAlpha, Pm.SprR, Pm.SprG, Pm.SprB, Pm.SprBright, Pm.SprLight } },
             { "Wet look", new[] { Pm.WetSize, Pm.WetVary, Pm.WetAlpha, Pm.WetDark, Pm.WetSkinDark, Pm.WetShine, Pm.WetR, Pm.WetG, Pm.WetB } },
             { "Foam look", new[] { Pm.BbGoo, Pm.BbFill, Pm.BbRim, Pm.BbGlint, Pm.BbContour } },
-            { "Puddle", new[] { Pm.PudX, Pm.PudZ, Pm.PudRound, Pm.PudUneven, Pm.PudSeed, Pm.PudCorner, Pm.PudEdge, Pm.PudDetail, Pm.Refraction, Pm.PudReflect, Pm.PudSpec } },
+            { "Waves", new[] { Pm.WaveSpeed, Pm.RippleFade, Pm.RippleStrength, Pm.RippleHeight, Pm.PudFoam, Pm.PudSplash, Pm.PudSplashV, Pm.PudSplashSize, Pm.IdleWaves, Pm.IdleSize } },
+            { "Puddle", new[] { Pm.PudX, Pm.PudZ, Pm.PudDepth, Pm.PudBottom, Pm.PudRound, Pm.PudUneven, Pm.PudSeed, Pm.PudCorner, Pm.PudEdge, Pm.PudDetail, Pm.Refraction, Pm.PudReflect, Pm.PudSpec } },
         };
 
         private static IEnumerable<ParamDef> InGroup(string group)
@@ -1141,15 +1220,17 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                     bool pud = e[Pm.PudRound] > 0.5f;
                     GUILayout.BeginHorizontal();
                     GUILayout.Label(new GUIContent("Shape", d.Tip), GUILayout.Width(120f));
-                    if (GUILayout.Button(new GUIContent("Puddle", "An oval with a rounded, uneven edge"), pud ? GooUI.PillOn : GooUI.PillOff)) e.P[(int)Pm.PudRound] = 1f;
-                    if (GUILayout.Button(new GUIContent("Rectangle", "A flat rectangle (a bath's water), its corners sharp or rounded"), pud ? GooUI.PillOff : GooUI.PillOn)) e.P[(int)Pm.PudRound] = 0f;
+                    if (GUILayout.Button(new GUIContent("Puddle", "An oval with a rounded, uneven edge"), pud ? GooUI.PillOn : GooUI.PillOff)) { e.P[(int)Pm.PudRound] = 1f; if (!pud) e.P[(int)Pm.PudBottom] = 0f; }
+                    if (GUILayout.Button(new GUIContent("Rectangle", "A flat rectangle (a bath's water), its corners sharp or rounded"), pud ? GooUI.PillOff : GooUI.PillOn)) { e.P[(int)Pm.PudRound] = 0f; if (pud) e.P[(int)Pm.PudBottom] = 1f; }
                     TlButtons("g_" + d.Key, e.Id, d.Label, e.P[(int)d.Id], false);
                     GUILayout.EndHorizontal();
                     continue;
                 }
                 if ((d.Id == Pm.PudUneven || d.Id == Pm.PudSeed) && e[Pm.PudRound] <= 0.5f) continue;
                 if (d.Id == Pm.PudCorner && e[Pm.PudRound] > 0.5f) continue;
-                if (d.Id >= Pm.FbStrands && d.Id <= Pm.FbDrops && e[Pm.FbKeep] <= 0.5f) continue;
+                if ((d.Id == Pm.PudBottom || d.Id == Pm.PudFoam) && e[Pm.PudDepth] <= 0f) continue;
+                if ((d.Id == Pm.PudSplashV || d.Id == Pm.PudSplashSize) && e[Pm.PudSplash] <= 0f) continue;
+                if (((d.Id >= Pm.FbStrands && d.Id <= Pm.FbDrops) || (d.Id >= Pm.FbFly && d.Id <= Pm.FbVaried)) && e[Pm.FbKeep] <= 0.5f) continue;
                 // 0.14.0: how they fly, only for those that do
                 if ((d.Id == Pm.BbSpeed || d.Id == Pm.BbSpread || d.Id == Pm.BbGravity) && e[Pm.BbStick] > 0.5f) continue;
                 // 0.15.0: with the goo's shader the goo's own look stands for these; an item's material has no fill either

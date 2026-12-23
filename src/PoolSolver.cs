@@ -24,6 +24,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         public float Out;                  // vanishing after a Clear with a fade, per second
         public bool OwnCol;                // its emitter is gone (Em = -1): it keeps this colour
         public Vector4 Col;
+        public int Stroke;                 // the brush stroke that painted it, 0 = none (0.19.0)
     }
 
     /// <summary>
@@ -78,15 +79,25 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         }
 
         /// <summary>The eraser: pieces within r of `at`, of one emitter or (em &lt; 0) of all. How many went.</summary>
-        public int Erase(Vector3 at, float r, int em)
+        public int Erase(Vector3 at, float r, int em, System.Action<int> before = null)
         {
             int n = 0;
             for (int i = 0; i < Count; i++)
-                if (A[i].Alive && (em < 0 || A[i].Em == em) && (A[i].P - at).sqrMagnitude < r * r) { Kill(i); n++; }
+                if (A[i].Alive && (em < 0 || A[i].Em == em) && (A[i].P - at).sqrMagnitude < r * r) { if (before != null) before(i); Kill(i); n++; }
             return n;
         }
 
-        private void Kill(int i)
+        /// <summary>A piece that was rubbed out returns as it was, of the source at `em` (0.19.0).</summary>
+        public void PutBack(Piece p, int em)
+        {
+            int i = Add(p.P, p.N, p.Surf, p.Plane, p.At, p.Vol, em, p.Life, p.Paint);
+            if (i < 0) return;
+            int order = A[i].Order;
+            A[i] = p;
+            A[i].Alive = true; A[i].Em = (sbyte)em; A[i].Mate = -1; A[i].Order = order;
+        }
+
+        internal void Kill(int i)
         {
             A[i].Alive = false;
             Alive--;
@@ -201,7 +212,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             int piece = Add(q, nn, surf, plane, an, give, n.Em, n.Life, n.Paint);
             A[piece].Off = Vector3.ClampMagnitude(n.P + n.Off - Drawn(ref A[piece]), 0.02f);
             Splash(piece, ref n, p, at);
-            A[piece].Out = n.Out; A[piece].Fade = n.Fade; A[piece].OwnCol = n.OwnCol; A[piece].Col = n.Col;
+            A[piece].Out = n.Out; A[piece].Fade = n.Fade; A[piece].OwnCol = n.OwnCol; A[piece].Col = n.Col; A[piece].Stroke = n.Stroke;
             if (mate >= 0 && mate < Count && A[mate].Alive && A[mate].Order == mateOrder) { A[piece].Mate = mate; A[piece].MateOrder = mateOrder; }
             for (int e = _s.AdjHead[i]; e >= 0; e = _s.AdjNext[e])
             {
@@ -287,7 +298,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         private const float Norm = 4f / (3.1415927f * K * K);
 
         /// <summary>How high the heap stands here.</summary>
-        public float HeightAt(Vector3 p, Vector3 n, out int nearest, out float nd)
+        /// <remarks>`enough`: 0.18.0: once it is higher than this the rest is not added up.</remarks>
+        public float HeightAt(Vector3 p, Vector3 n, out int nearest, out float nd, float enough = float.MaxValue)
         {
             nearest = -1; nd = float.MaxValue;
             if (Alive == 0) return 0f;
@@ -298,15 +310,18 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             for (int x = cx - 1; x <= cx + 1; x++)
                 for (int j = _head[Hash(x, y, z)]; j >= 0; j = _next[j])
                 {
-                    if (!A[j].Alive) continue;
-                    Vector3 d = A[j].P - p;
-                    if (Fl(A[j].P.x * inv) != x || Fl(A[j].P.y * inv) != y || Fl(A[j].P.z * inv) != z) continue;
-                    d -= A[j].Nd * Vector3.Dot(d, A[j].Nd);
-                    float d2 = d.sqrMagnitude;
+                    // each number rounded where the vectors' own arithmetic would: the same heights to the last bit
+                    ref Piece a = ref A[j];
+                    if (!a.Alive || Fl(a.P.x * inv) != x || Fl(a.P.y * inv) != y || Fl(a.P.z * inv) != z) continue;
+                    float dx = (float)(a.P.x - p.x), dy = (float)(a.P.y - p.y), dz = (float)(a.P.z - p.z);
+                    float up = (float)(dx * a.Nd.x + dy * a.Nd.y + dz * a.Nd.z);
+                    dx = (float)(dx - (float)(a.Nd.x * up)); dy = (float)(dy - (float)(a.Nd.y * up)); dz = (float)(dz - (float)(a.Nd.z * up));
+                    float d2 = (float)(dx * dx + dy * dy + dz * dz);
                     if (d2 >= K * K) continue;
                     float q = 1f - d2 / (K * K);
-                    h += A[j].Vol * Norm * q * q * q;
+                    h += a.Vol * Norm * q * q * q;
                     if (d2 < nd) { nd = d2; nearest = j; }
+                    if (h > enough) return h;
                 }
             return h;
         }
@@ -397,6 +412,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             {
                 if (!A[i].Alive || A[i].Surf != surf) continue;
                 GooHit hit;
+                if (skin.Carry(surf, ref A[i].At)) continue;
                 if (skin.ClosestOn(surf, A[i].P, reach, A[i].N, out hit)) { A[i].At = hit.At; A[i].N = hit.Normal; }
                 else { Fall(i, false); fell++; }
             }
@@ -450,26 +466,29 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 ref Piece a = ref A[i];
                 Vector3 g = Vector3.zero;
                 float h = 0f, below = 0f;
+                float nx = a.Nd.x, ny = a.Nd.y, nz = a.Nd.z;
                 int cx = Fl(a.P.x * inv), cy = Fl(a.P.y * inv), cz = Fl(a.P.z * inv);
                 for (int z = cz - 1; z <= cz + 1; z++)
                 for (int y = cy - 1; y <= cy + 1; y++)
                 for (int x = cx - 1; x <= cx + 1; x++)
                     for (int j = _head[Hash(x, y, z)]; j >= 0; j = _next[j])
                     {
-                        if (!A[j].Alive) continue;
-                        Vector3 d = a.P - A[j].P;
-                        if (Fl(A[j].P.x * inv) != x || Fl(A[j].P.y * inv) != y || Fl(A[j].P.z * inv) != z) continue;
-                        d -= a.Nd * Vector3.Dot(d, a.Nd);
-                        float d2 = d.sqrMagnitude;
+                        ref Piece b = ref A[j];
+                        if (!b.Alive || Fl(b.P.x * inv) != x || Fl(b.P.y * inv) != y || Fl(b.P.z * inv) != z) continue;
+                        float dx = (float)(a.P.x - b.P.x), dy = (float)(a.P.y - b.P.y), dz = (float)(a.P.z - b.P.z);
+                        float up = (float)(dx * nx + dy * ny + dz * nz);
+                        dx = (float)(dx - (float)(nx * up)); dy = (float)(dy - (float)(ny * up)); dz = (float)(dz - (float)(nz * up));
+                        float d2 = (float)(dx * dx + dy * dy + dz * dz);
                         if (d2 >= K * K) continue;
                         float q = 1f - d2 / (K * K);
-                        float w = A[j].Vol * Norm * q * q * q;
+                        float w = b.Vol * Norm * q * q * q;
                         h += w;
-                        if (A[j].Order < a.Order) below += w;
+                        if (b.Order < a.Order) below += w;
                         if (j != i)
                         {
-                            if (d2 < 1e-10f) d = new Vector3(Mathf.Cos(a.Seed * 99f), 0f, Mathf.Sin(a.Seed * 99f)) * 1e-4f;
-                            g += d * (-6f * A[j].Vol * Norm * q * q / (K * K));
+                            if (d2 < 1e-10f) { Vector3 any = new Vector3(Mathf.Cos(a.Seed * 99f), 0f, Mathf.Sin(a.Seed * 99f)) * 1e-4f; dx = any.x; dy = any.y; dz = any.z; }
+                            float k = (float)(-6f * b.Vol * Norm * q * q / (K * K));
+                            g.x += (float)(dx * k); g.y += (float)(dy * k); g.z += (float)(dz * k);
                         }
                     }
                 a.Height = h;
@@ -566,7 +585,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         private void Like(int m, int i)
         {
             _s.N[m].Paint = A[i].Paint; _s.N[m].Fade = A[i].Fade; _s.N[m].Out = A[i].Out;
-            _s.N[m].OwnCol = A[i].OwnCol; _s.N[m].Col = A[i].Col;
+            _s.N[m].OwnCol = A[i].OwnCol; _s.N[m].Col = A[i].Col; _s.N[m].Stroke = A[i].Stroke;
         }
 
         private void Move(int i, Vector3 d)
@@ -576,7 +595,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             if (a.Surf >= 0)
             {
                 GooHit hit;
-                bool own = _s.Skin.ClosestOn(a.Surf, to, 0.012f, a.Nd, out hit);
+                bool own = _s.Skin.ClosestOn(a.Surf, to, 0.012f, a.Nd, out hit, d.magnitude + 1e-4f);
                 if (!own && !_s.Skin.Closest(to, 0.014f, 0.014f, out hit, a.Em)) return;
                 // one steep triangle is not yet an edge: what it lies on in the mean decides (Steep)
                 if (!own && hit.Normal.y < 0.45f)

@@ -22,6 +22,16 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         public float Spread = 0.012f;                       // m: how wide the row of strings is
         public float Laid = -1f;                            // the strings and spread their ends were put for
         public bool Through;                                // the strings pass through what goo lands on (0.8.1)
+        // 0.19.0, without physics: a string is a curve between its two ends instead of being simulated
+        public bool Still;
+        public float Bend = 0.1f;                           // how far its middle hangs, times the way between its ends
+        public float Swing;                                 // how much of the trailing behind a moving body shows, 0 to 1
+        /// <summary>Each string: how far it has come into its shape (0 to 1), its middle on its spring, and how it moves.</summary>
+        public readonly float[] Ease = new float[Most];
+        public readonly Vector3[] Mid = new Vector3[Most], MidAt = new Vector3[Most], MidV = new Vector3[Most];
+        public readonly Vector3[] LastA = new Vector3[Most], LastB = new Vector3[Most];
+        public readonly bool[] Placed = new bool[Most];     // LastA and LastB hold
+
         /// <summary>Where the two places are: where they were clicked (moved only onto a mesh swapped for another).</summary>
         public readonly GooHit[] End = new GooHit[2];
         /// <summary>
@@ -161,6 +171,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         public void Step(GooSystem sys)
         {
             var S = sys.Strands;
+            if (S.Pose == null) S.Pose = dt => Pose(S, dt);
             foreach (var kv in S.Snapped)
             {
                 var p = ById(GooPair.IdOf(kv.Key));
@@ -180,13 +191,12 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 if (_sweep % 60 == 0) Sweep(sys);
                 return;
             }
-            if (S.Reanchored.Count > 0) { Refit(S); S.Reanchored.Clear(); }
             bool through = false;
             for (int i = 0; i < List.Count; i++)
             {
                 if (!Usable(sys, List[i])) continue;
                 One(sys, List[i]);
-                through |= List[i].Through;
+                through |= List[i].Through || List[i].Still;
             }
             if (through) Through(S);
             if (_sweep % 10 == 0) Sweep(sys);
@@ -199,7 +209,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         private void Through(StrandSolver S)
         {
             _thru.Clear();
-            foreach (var p in List) if (p.Through) _thru.Add(p.Id);
+            foreach (var p in List) if (p.Through || p.Still) _thru.Add(p.Id);
             for (int i = 0; i < S.NCount; i++)
             {
                 if (S.N[i].Pair == 0 || S.N[i].Pin || S.N[i].St == Ns.Dead || S.N[i].St == Ns.Held || !_thru.Contains(GooPair.IdOf(S.N[i].Pair))) continue;
@@ -211,19 +221,20 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         private readonly HashSet<int> _thru = new HashSet<int>();
 
         /// <summary>A mesh was swapped for another (BubbleBody): each place on it goes onto the new one, near where it was.</summary>
-        private void Refit(StrandSolver S)
+        public void Refit(StrandSolver S, int surf)
         {
             foreach (var p in List)
                 for (int side = 0; side < 2; side++)
                 {
-                    Refit(S, ref p.End[side]);
-                    for (int s = 0; s < GooPair.Most; s++) if (p.Fixed[side, s]) Refit(S, ref p.Fix[side, s]);
+                    Refit(S, surf, ref p.End[side]);
+                    for (int s = 0; s < GooPair.Most; s++) if (p.Fixed[side, s]) Refit(S, surf, ref p.Fix[side, s]);
                 }
         }
 
-        private static void Refit(StrandSolver S, ref GooHit h)
+        private static void Refit(StrandSolver S, int surf, ref GooHit h)
         {
-            if (h.Surf < 0 || !S.Reanchored.Contains(h.Surf)) return;
+            if (h.Surf != surf) return;
+            if (S.Skin.Carry(surf, ref h.At)) return;
             GooHit q;
             if (S.Skin.ClosestOn(h.Surf, h.Point, 0.015f, h.Normal, out q)) { q.Plane = h.Plane; h = q; }
         }
@@ -425,8 +436,111 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             }
             finally { S.Unlimited = was; }
             S.AddTie(a, b, most, key);
+            // without physics it is in its shape from the start
+            p.Ease[s] = 1f;
+            p.Placed[s] = false;
             Formed++;
             return true;
+        }
+
+        // ------------------------------------------------------------------ strings without physics (0.19.0)
+
+        private const float EaseTime = 0.25f;           // s: how long a string takes into its shape when physics is turned off
+        private const float SwingRate = 14f;            // of the spring its middle hangs on, 1/s (about 2.2 swings a second)
+        private const float SwingFade = 0.22f;          // how soon it settles, times critical
+        private const float SwingMost = 0.35f;          // the middle trails by at most this much of the way between the ends
+        private const float Jump = 0.15f;               // ends that move further than this in one step were put there: nothing swings
+        private bool _posed;
+
+        /// <summary>A new Timeline loop, or a jump in time: the strings hang still.</summary>
+        public void Rest()
+        {
+            foreach (var p in List) for (int s = 0; s < GooPair.Most; s++) p.Placed[s] = false;
+        }
+
+        /// <summary>
+        /// Puts the blobs of every joined string without physics on its curve, at even steps from end to end. dt: the time
+        /// of the step that begins (0 = the ends were only moved on, with the skin); held: goo stands still, a swing with it.
+        /// </summary>
+        public void Pose(StrandSolver S, float dt, bool held = false)
+        {
+            bool any = false;
+            foreach (var p in List)
+            {
+                if (p.Still) { any = true; continue; }
+                for (int s = 0; s < GooPair.Most; s++) { p.Ease[s] = 0f; p.Placed[s] = false; }
+            }
+            if (!any && !_posed) return;
+            // a step begins: whoever is no longer in such a string moves on its own again
+            if (dt > 0f) for (int i = 0; i < S.NCount; i++) if (S.N[i].Posed) S.N[i].Posed = S.N[i].Shaped = false;
+            _posed = any;
+            if (!any) return;
+            for (int k = 0; k < S.TieCount; k++)
+            {
+                int key = S.TieKey(k);
+                if (key == 0) continue;
+                var p = ById(GooPair.IdOf(key));
+                if (p == null || !p.Still) continue;
+                var path = S.PathOf(k);
+                if (path != null && path.Count > 2) Curve(S, p, (key - 1) % 8, path, dt, held);
+            }
+        }
+
+        private static void Curve(StrandSolver S, GooPair p, int s, List<int> path, float dt, bool held)
+        {
+            // from the pair's first place to its second, whichever way the string was tied
+            int n = path.Count, first = path[0], last = path[n - 1];
+            Vector3 a = S.N[first].P, b = S.N[last].P, way = b - a;
+            float d = way.magnitude;
+            if (d < 1e-5f) way = Vector3.right; else way /= d;
+            Vector3 middle = 0.5f * (a + b);
+            if (p.Placed[s] && ((a - p.LastA[s]).sqrMagnitude > Jump * Jump || (b - p.LastB[s]).sqrMagnitude > Jump * Jump)) p.Placed[s] = false;
+            if (!p.Placed[s]) { p.LastA[s] = a; p.LastB[s] = b; p.Mid[s] = p.MidAt[s] = middle; p.MidV[s] = Vector3.zero; p.Placed[s] = true; }
+            Vector3 da = a - p.LastA[s], db = b - p.LastB[s];
+            if (held) { p.Mid[s] += middle - p.MidAt[s]; p.MidAt[s] = middle; }
+            float close = p.Ease[s] >= 1f ? 1f : 0f;
+            if (dt > 0f)
+            {
+                if (p.Ease[s] < 1f)
+                {
+                    float was = p.Ease[s], now = Mathf.Min(1f, was + dt / EaseTime);
+                    // the share of what is left to go: evenly over the time
+                    close = now >= 1f ? 1f : (now - was) / (1f - was);
+                    p.Ease[s] = now;
+                }
+                // the middle, on a soft spring behind the ends
+                Vector3 off = p.Mid[s] - middle, v = p.MidV[s];
+                v -= (SwingRate * SwingRate * dt) * off + (2f * SwingFade * SwingRate) * (v * dt - (middle - p.MidAt[s]));
+                p.MidV[s] = v;
+                p.Mid[s] += v * dt;
+                p.MidAt[s] = middle;
+            }
+            Vector3 bow = new Vector3(0f, -1f, 0f);
+            bow -= way * Vector3.Dot(bow, way);
+            bow *= p.Bend * d * (s == 0 ? 1f : 0.8f + 0.4f * p.Rand(s, 3));
+            if (p.Swing > 0f)
+            {
+                Vector3 trail = p.Mid[s] - middle;
+                trail -= way * Vector3.Dot(trail, way);
+                float most = SwingMost * d;
+                trail *= p.Swing * most / Mathf.Sqrt(most * most + trail.sqrMagnitude + 1e-12f);
+                bow += trail;
+            }
+            for (int k = 1; k < n - 1; k++)
+            {
+                ref Node o = ref S.N[path[k]];
+                if (o.Pin || o.St == Ns.Held || o.St == Ns.Dead) continue;
+                if (o.St == Ns.Stuck) S.Loosen(path[k]);
+                float t = k / (n - 1f);
+                Vector3 to = a + way * (d * t) + bow * (4f * t * (1f - t)), was = o.P, at = was + Vector3.Lerp(da, db, t);
+                if (close >= 1f) at = to; else if (close > 0f) at += (to - at) * close;
+                o.P = o.O = at;
+                // what it flies on with when the string snaps
+                if (dt > 0f) o.V = Vector3.ClampMagnitude((at - was) / dt, 2f);
+                o.Posed = true;
+                o.Shaped = p.Ease[s] >= 1f;
+            }
+            p.LastA[s] = a; p.LastB[s] = b;
         }
 
         // ------------------------------------------------------------------ goo that drops off

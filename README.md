@@ -7,12 +7,13 @@ It is not a real fluid simulation. The goo is a set of strings made of small blo
 ## What it can do
 
 - **Goo sources:** add a source to any item or character and choose goo, rain (a shower) or a puddle (a bath).
-- **Shooting:** pour, squirt, burst and fade burst (juice strands), with control over speed, spread, thickness and stickiness.
+- **Shooting:** pour, squirt, burst and fade burst (juice strands that let go, fly on, break up and vanish), with control over speed, spread, thickness and stickiness.
 - **Strings:** strings between a source and another point, such as saliva between lips, that stretch, sag and snap.
-- **Sticking:** goo lands on skin and items, hangs as webs, drips, and gathers into creeping heaps.
-- **Paint tool:** draw juice strands or juice around a spot directly on a body, and erase them.
+- **Two-point strings:** click two points to put strings between them. They can also run without physics: they keep their shape, and you set how far they hang and how much they swing.
+- **Sticking:** goo lands on skin and items, hangs as webs, drips, and gathers into creeping heaps. It keeps its place on skin moved by Squish, Jiggle or BubbleBody.
+- **Paint tool:** draw juice strands or juice around a spot directly on a body, and erase them. The camera stays free while the brush is on (Ctrl + drag turns it anywhere), the mouse wheel sets the brush size, and Ctrl+Z undoes strokes one by one (the last 20 are kept).
 - **Rain:** drops with splashes, crowns, trails and wet patches that dry over time.
-- **Puddles:** water surfaces that ripple when something lands in them.
+- **Puddles:** water with depth. The faster something hits it, the higher the waves, with splashing drops and crowns.
 - **Bubbles:** bubbles in the goo, and on bodies when BubbleBody is installed.
 - **Look:** a built-in flat look with colour, opacity, shading, outline, clear "love juice" and draw order (render queue), or a mesh drawn with any item's material through MaterialEditor.
 - **Surfaces:** choose which meshes goo lands on (add the selected item, or scan meshes), plus a floor and DynamicBone Plane Collider planes.

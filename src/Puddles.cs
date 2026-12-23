@@ -11,7 +11,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
     /// into its area (they vanish into it), the meshes on its own Surfaces list where they cross its surface, and,
     /// drawn on top and not simulated, a few gentle idle waves. Plane colliders and the floor never stir it.
     /// </summary>
-    internal sealed class Puddle
+    internal sealed partial class Puddle
     {
         public readonly Emitter E;
         public int Nx, Nz;
@@ -44,12 +44,18 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         // for the tests
         public int Caught, Touching;
         public float LastStir;
+        public bool Asleep => !_awake;
+        // 0.18.0: a still puddle sleeps: its waves are not worked out and not sent to the graphics card
+        private bool _awake = true, _sent;
+        private float[] _rowMost = new float[0];
+        private const float Nothing = 1e-6f;       // m: a wave nobody can see
 
         public Puddle(Emitter e) { E = e; }
 
         private static readonly int TexId = Shader.PropertyToID("_PudTex"), SizeId = Shader.PropertyToID("_PudSize"), ColId = Shader.PropertyToID("_PudCol"),
             ParId = Shader.PropertyToID("_PudPar"), ShapeId = Shader.PropertyToID("_PudShape"), H0 = Shader.PropertyToID("_PudH0"), H1 = Shader.PropertyToID("_PudH1"), H2 = Shader.PropertyToID("_PudH2"), W0 = Shader.PropertyToID("_PudW0"), W1 = Shader.PropertyToID("_PudW1"), W2 = Shader.PropertyToID("_PudW2"),
-            IdleId = Shader.PropertyToID("_PudIdle");
+            IdleId = Shader.PropertyToID("_PudIdle"), DeepId = Shader.PropertyToID("_PudDeep"), TimeId = Shader.PropertyToID("_PudTime");
+        private float _boxFor;
 
         /// <summary>Where it is and how fine: from the source's item and its settings. False: nowhere this frame.</summary>
         public bool Place()
@@ -71,6 +77,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 H = new float[Nx * Nz]; Hp = new float[Nx * Nz];
                 _occ = new float[Nx * Nz]; _occWas = new float[Nx * Nz];
                 _hadOcc = false;
+                _awake = true; _sent = false;
             }
             _dx = 2f * Hx / Nx; _dz = 2f * Hz / Nz;
             Outline();
@@ -129,6 +136,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 float z = (j + 0.5f) * _dz - Hz;
                 for (int i = 0; i < Nx; i++) if (!Inside((i + 0.5f) * _dx - Hx, z)) _outside[_nOutside++] = j * Nx + i;
             }
+            Shore();
+            _sent = false;
             if (_nOutside > 0) for (int c = 0; c < _nOutside; c++) { H[_outside[c]] = 0f; Hp[_outside[c]] = 0f; }
         }
 
@@ -145,6 +154,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         {
             System.Array.Clear(H, 0, H.Length);
             System.Array.Clear(Hp, 0, Hp.Length);
+            _sent = false;
         }
 
         /// <summary>Is this point (on the plane, its own coordinates) inside the puddle?</summary>
@@ -191,6 +201,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                     if (pass == 0 && j == iz + rz && sum <= 0f) return;
                 }
             LastStir += Mathf.Abs(amount);
+            _awake = true;
         }
 
         /// <summary>Its own coordinates of a world point: across, along, and how far over it.</summary>
@@ -255,7 +266,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 for (int i = 0; i < _occ.Length; i++)
                 {
                     float d = _occ[i] - _occWas[i];
-                    if (d != 0f) { H[i] += k * d; LastStir += Mathf.Abs(k * d); }
+                    if (d != 0f) { H[i] += k * d; LastStir += Mathf.Abs(k * d); _awake = true; }
                 }
             }
             var t = _occWas; _occWas = _occ; _occ = t;
@@ -302,7 +313,10 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         /// <summary>The waves run on for dt seconds.</summary>
         public void Run(float dt)
         {
-            if (dt <= 0f || Nx < 3 || Nz < 3) return;
+            if (dt <= 0f || Nx < 3 || Nz < 3 || !_awake) return;
+            _sent = false;
+            if (Deep) { RunDeep(dt); Rest(); return; }
+            if (_rowMost.Length != Nz) _rowMost = new float[Nz];
             float c = E[Pm.WaveSpeed], d = Mathf.Min(_dx, _dz);
             int subs = Mathf.Clamp(Mathf.CeilToInt(c * dt / d / 0.5f), 1, 16);
             float h = dt / subs;
@@ -316,26 +330,44 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 for (int o = 0; o < _nOutside; o++) Hp[_outside[o]] = 0f;
                 var t = H; H = Hp; Hp = t;
             }
+            Rest();
+        }
+
+        /// <summary>Two steps' heights too small to see: it sleeps until something stirs it.</summary>
+        private void Rest()
+        {
+            for (int j = 1; j < Nz - 1; j++) if (_rowMost[j] > Nothing) return;
+            // and the step before: a wave that swings through 0 just now is not still
+            for (int i = 0; i < Hp.Length; i++) if (Hp[i] > Nothing || Hp[i] < -Nothing) return;
+            System.Array.Clear(H, 0, H.Length);
+            System.Array.Clear(Hp, 0, Hp.Length);
+            _awake = false;
         }
 
         private float _cx, _cz, _damp;
         private System.Action<int, int> _rows;
 
-        private void Rows(int from, int to)
+        private unsafe void Rows(int from, int to)
         {
             float cx = _cx, cz = _cz, damp = _damp;
-            for (int j = from + 1; j < to + 1; j++)
-            {
-                int row = j * Nx;
-                for (int i = 1; i < Nx - 1; i++)
+            int nx = Nx;
+            fixed (float* h = H, was = Hp)
+                for (int j = from + 1; j < to + 1; j++)
                 {
-                    int k = row + i;
-                    float now = H[k];
-                    float lap = cx * (H[k - 1] + H[k + 1] - 2f * now) + cz * (H[k - Nx] + H[k + Nx] - 2f * now);
-                    // the new height goes where the old one was: the two grids swap
-                    Hp[k] = (2f * now - Hp[k] + lap) * damp;
+                    float* a = h + j * nx, b = was + j * nx;
+                    float most = 0f;
+                    for (int i = 1; i < nx - 1; i++)
+                    {
+                        float now = a[i];
+                        float lap = cx * (a[i - 1] + a[i + 1] - 2f * now) + cz * (a[i - nx] + a[i + nx] - 2f * now);
+                        // the new height goes where the old one was: the two grids swap
+                        float r = (2f * now - b[i] + lap) * damp;
+                        b[i] = r;
+                        if (r < 0f) r = -r;
+                        if (r > most) most = r;
+                    }
+                    _rowMost[j] = most;
                 }
-            }
         }
 
         /// <summary>The few gentle waves drawn over it: direction, wave number, phase now.</summary>
@@ -385,10 +417,15 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 if (_tex != null) Object.Destroy(_tex);
                 _tex = new Texture2D(Nx, Nz, TextureFormat.RFloat, false, true) { name = "StringGooPuddle", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear, hideFlags = HideFlags.HideAndDontSave };
                 _raw = new byte[Nx * Nz * 4];
+                _sent = false;
             }
-            System.Buffer.BlockCopy(H, 0, _raw, 0, _raw.Length);
-            _tex.LoadRawTextureData(_raw);
-            _tex.Apply(false, false);
+            if (!_sent)
+            {
+                System.Buffer.BlockCopy(H, 0, _raw, 0, _raw.Length);
+                _tex.LoadRawTextureData(_raw);
+                _tex.Apply(false, false);
+                _sent = true;
+            }
             _mat.SetTexture(TexId, _tex);
             _mat.SetVector(SizeId, new Vector4(Hx, Hz, E[Pm.PudEdge], Round ? 1f : 0f));
             _mat.SetVector(ShapeId, new Vector4(Corner, E[Pm.PudReflect], E[Pm.PudSpec], 0f));
@@ -396,6 +433,9 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             _mat.SetVector(ColId, new Vector4(E[Pm.ColR], E[Pm.ColG], E[Pm.ColB], E[Pm.Clear]));
             _mat.SetVector(ParId, new Vector4(E[Pm.RippleHeight], E[Pm.Refraction], 1f / Nx, 1f / Nz));
             _mat.SetVector(IdleId, new Vector4(E[Pm.IdleWaves] * 0.002f, 0f, 0f, 0f));
+            _mat.SetVector(DeepId, new Vector4(Depth, E[Pm.PudFoam], E[Pm.PudBottom] > 0.5f ? 1f : 0f, Deep ? 0.03f * Mathf.Clamp01(Depth / 0.1f) : 0f));
+            _mat.SetFloat(TimeId, clock);
+            if (Depth != _boxFor) { _boxFor = Depth; _mesh.bounds = new Bounds(Vector3.zero, new Vector3(2f, 0.1f + 6f * Depth, 2f)); }
             _mat.SetVector(W0, Idle(0, clock, loop));
             _mat.SetVector(W1, Idle(1, clock, loop));
             _mat.SetVector(W2, Idle(2, clock, loop));
@@ -431,6 +471,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             _mesh.triangles = t;
             // waves are drawn up and down from it
             _mesh.bounds = new Bounds(Vector3.zero, new Vector3(2f, 0.1f, 2f));
+            _boxFor = 0f;
         }
 
         public void Hide() { if (_go != null && _go.activeSelf) _go.SetActive(false); }
@@ -473,20 +514,24 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             foreach (var p in List)
             {
                 if (!p.Place() || p.E.Surfaces.Count == 0) continue;
-                float r = Mathf.Max(p.Hx, p.Hz) + 0.05f;
-                min = Vector3.Min(min, p.C - Vector3.one * r);
-                max = Vector3.Max(max, p.C + Vector3.one * r);
+                // 0.18.0: with depth a flat box round the water and 20 cm over and under it, not one as high as it is wide.
+                // Without, the old one: with fewer meshes posed the waves came out a little different (1 %, tub1)
+                Vector3 r = p.Deep ? Side(p.Right) * p.Hx + Side(p.Fwd) * p.Hz + Side(p.Up) * 0.15f + Vector3.one * 0.05f : Vector3.one * (Mathf.Max(p.Hx, p.Hz) + 0.05f);
+                min = Vector3.Min(min, p.C - r);
+                max = Vector3.Max(max, p.C + r);
                 any = true;
                 bodies = true;
             }
             return bodies;
         }
 
+        private static Vector3 Side(Vector3 v) => new Vector3(Mathf.Abs(v.x), Mathf.Abs(v.y), Mathf.Abs(v.z));
+
         /// <summary>
         /// After a step: free goo and rain of sources with Falls into puddles that went down through a puddle (or landed
         /// just under it) vanish into it with a ring.
         /// </summary>
-        public void Catch(StrandSolver s, List<Emitter> emitters, float step)
+        public void Catch(GooSystem sys, StrandSolver s, List<Emitter> emitters, float step)
         {
             if (List.Count == 0) return;
             foreach (var p in List)
@@ -525,15 +570,18 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                     float r = Mathf.Pow(n.Vol * 0.2387f, 0.3333f);
                     // the water it pushes down: its volume over the cells it falls into, more the faster it comes
                     p.Stir(x, z, strength * Mathf.Min(0.004f, n.Vol * speed * 0.25f / (4f * r * r + 1e-7f)), Mathf.Max(0.006f, 3f * r));
+                    if (p.Deep) p.Plop(sys, x, z, r, speed);
                     p.Caught++;
                     s.KillNode(i);
                 }
             }
         }
 
-        /// <summary>Once a frame: bodies, waves and what is drawn. `dt`: how far the goo's time went (0: still).</summary>
-        public void Frame(GooSystem sys, float dt, Shader shader)
+        /// <summary>Once a frame: bodies, waves and what is drawn. `dt`: how far the goo's time went (0: still).
+        /// `jumped`: Timeline started, looped or was moved: where bodies were before is no movement.</summary>
+        public void Frame(GooSystem sys, float dt, Shader shader, bool jumped)
         {
+            bool playing = TimelineClock.IsPlaying;
             _sw.Reset(); _sw.Start();
             float loop = TimelineClock.Installed ? TimelineClock.Duration : 0f;
             foreach (var p in List)
@@ -541,7 +589,13 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 if (!p.Place()) { p.Hide(); continue; }
                 p.LastStir = 0f;
                 if (p.E.Calmed) { p.E.Calmed = false; p.Calm(); }
-                if (p.E.Surfaces.Count > 0) p.Bodies(sys.Strands.Skin, p.E.Index, dt > 0f);
+                if (p.Deep)
+                {
+                    if (jumped) p.Forget();
+                    if (playing) p.Seed(TimelineClock.PlaybackTime);
+                    if (p.E.Surfaces.Count > 0) p.Hits(sys, dt);
+                }
+                else if (p.E.Surfaces.Count > 0) p.Bodies(sys.Strands.Skin, p.E.Index, dt > 0f);
                 p.Run(dt);
                 p.Show(shader, p.E.Clock, loop);
             }

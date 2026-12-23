@@ -17,7 +17,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         private static float _next;
         private static FieldInfo _stamp;
         private static PropertyInfo _will;
-        private static MethodInfo _reshapes;
+        private static MethodInfo _reshapes, _restOf;
         private static readonly object[] _arg = new object[1];
 
         /// <summary>Called after each BubbleBody solve (also a late one for a picture or export).</summary>
@@ -44,6 +44,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             _will = api.GetProperty("WillSolve", f);
             _reshapes = api.GetMethod("Reshapes", f, null, new[] { typeof(Mesh) }, null);
             var ev = api.GetEvent("Solved", f);
+            // newer than the rest (2026-12-22): without it goo is put onto a swapped mesh by where it is, as before
+            _restOf = api.GetMethod("RestOf", f, null, new[] { typeof(Mesh) }, null);
             if (_stamp == null || _will == null || _reshapes == null || ev == null)
             {
                 // an older BubbleBody: goo lies on its skin as on any other
@@ -99,6 +101,16 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             if (_reshapes == null || _stamp == null || m == null) return false;
             try { _arg[0] = m; return (bool)_reshapes.Invoke(null, _arg); }
             catch { return false; }
+            finally { _arg[0] = null; }
+        }
+
+        /// <summary>The points of a mesh BubbleBody writes as they were made, without its dents; null when that cannot be told. Only to be read.</summary>
+        public static Vector3[] RestOf(Mesh m)
+        {
+            Resolve();
+            if (_restOf == null || _stamp == null || m == null) return null;
+            try { _arg[0] = m; return (Vector3[])_restOf.Invoke(null, _arg); }
+            catch { return null; }
             finally { _arg[0] = null; }
         }
     }

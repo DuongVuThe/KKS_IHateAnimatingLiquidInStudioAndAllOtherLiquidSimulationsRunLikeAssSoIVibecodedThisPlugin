@@ -2,6 +2,32 @@ using UnityEngine;
 
 namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIVibecodedThisPlugin
 {
+    /// <summary>What the mouse does this frame, as far as the brush minds.</summary>
+    internal struct PaintInput
+    {
+        public Vector3 At;
+        public bool Down, Held;                     // the left button
+        public bool Right, RightDown, Middle, Ctrl;
+        public bool OverUi;                         // over Studio's own panels and handles
+        public float Wheel;                         // notches
+        public float Moved;                         // how far the mouse itself went (also while the pointer is held)
+
+        public static PaintInput Now()
+        {
+            var es = UnityEngine.EventSystems.EventSystem.current;
+            return new PaintInput
+            {
+                At = Input.mousePosition,
+                Down = Input.GetMouseButtonDown(0), Held = Input.GetMouseButton(0),
+                Right = Input.GetMouseButton(1), RightDown = Input.GetMouseButtonDown(1), Middle = Input.GetMouseButton(2),
+                Ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl),
+                OverUi = es != null && es.IsPointerOverGameObject(),
+                Wheel = Input.mouseScrollDelta.y,
+                Moved = Mathf.Abs(Input.GetAxis("Mouse X")) + Mathf.Abs(Input.GetAxis("Mouse Y"))
+            };
+        }
+    }
+
     /// <summary>Puts goo on items by hand: click or drag on them.</summary>
     internal class PaintTool
     {
@@ -10,6 +36,9 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         public bool HasFirst;            // Two points: the first is clicked, waiting for the second
         public GooHit First;
         public GooPair Made;             // the pair the last second click made: the window selects it
+        // what the next two-point string starts with: as last set (kept in the config)
+        public bool PairStill;
+        public float PairBend = 0.1f, PairSwing;
         public bool EraseOwn;            // Erase: only the selected source's goo
         public float Radius;             // of the brush now, m: for its ring
         public int Erased;               // blobs and pool pieces the eraser took, for the tests
@@ -26,36 +55,107 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         private int _last = -1;
         private Vector3 _lastAt;
 
-        /// <summary>Called every Update while painting.</summary>
+        /// <summary>A stroke is being drawn: until the button is let go the camera waits.</summary>
+        public bool Drawing { get; private set; }
+        /// <summary>The camera takes no mouse this frame: a stroke is drawn, or the wheel changed the brush.</summary>
+        public bool TakesMouse => Drawing || _wheel;
+        /// <summary>For the tests: what the mouse does, instead of the real one.</summary>
+        public System.Func<PaintInput> Feed;
+
+        private bool _theirs;            // the left button went down on nothing, or with Ctrl: this press is the camera's
+        private bool _wheel;
+        private int _kind;               // what the open stroke is drawn with, and for which source
+        private Emitter _of;
+        private bool _right;             // Two points: the right button is down, and has not been dragged
+        private Vector3 _rightAt;
+        private float _rightFar;
+
+        private static readonly string[] Names = { "splat", "drip line", "strand", "smear", "erasing", "two-point string", "juice strand", "juice around" };
+
+        /// <summary>
+        /// Every Update. 0.19.0: only a left press that starts on a surface is the brush's, until it is let go; every
+        /// other drag, and one with Ctrl held, is the camera's.
+        /// </summary>
         public void Update(GooSystem sys, Emitter e, bool overWindow)
         {
             HasHit = false;
+            _wheel = false;
+            var io = Feed != null ? Feed() : PaintInput.Now();
+            bool can = On && e != null && !sys.Rec.Playing(sys);
             if (Kind != 5 || !On || e == null) HasFirst = false;
-            if (Kind != 6 || !On || e == null) JuiceEnd(sys);
-            if (!On || e == null || sys.Rec.Playing(sys)) { _last = -1; return; }
-            // a right click lets go of a first point
-            if (Kind == 5 && Input.GetMouseButtonDown(1)) HasFirst = false;
+            if (Drawing && (!can || io.Down || !io.Held || Kind != _kind || e != _of)) Finish(sys);
+            if (!Drawing) { JuiceEnd(sys); _last = -1; }
+            if (!io.Held && !io.Down) _theirs = false;
+            if (!can) { _right = false; return; }
+            ShortRight(io);
             var cam = GooSystem.SceneCamera();
             if (cam == null) return;
-            GooHit hit = new GooHit();
             // the eraser of all goo finds every surface, not only those this source lands on
             _em = Kind == 4 && !EraseOwn ? -1 : e.Index;
             Radius = Kind == 7 ? Reach * Size : Kind == 6 ? JuiceR * 1.6f * Size : Kind == 5 ? Mathf.Max(0.002f, 1.3f * 0.5f * e[Pm.Thickness]) : Kind == 4 ? 0.02f * Size : Kind == 3 ? 0.003f * Size : Kind == 0 ? e[Pm.WebReach] * Size * 1.1f : Mathf.Max(0.002f, e[Pm.Thickness] * Size);
-            HasHit = !overWindow && Ray(sys, cam.ScreenPointToRay(Input.mousePosition), out hit, out At, out Normal);
-            if (!Input.GetMouseButton(0)) JuiceEnd(sys);
-            if (!HasHit) { if (!Input.GetMouseButton(0)) _last = -1; return; }
+            // while the camera turns, or Ctrl says it is about to, nothing is looked for and no ring is drawn
+            bool cameras = !Drawing && (_theirs || io.Right || io.Middle || io.Ctrl);
+            GooHit hit = new GooHit();
+            HasHit = !overWindow && !cameras && (Drawing || !io.OverUi) && Ray(sys, cam.ScreenPointToRay(io.At), out hit, out At, out Normal);
             hit = _hit;
-            bool down = Input.GetMouseButtonDown(0), held = Input.GetMouseButton(0);
-            if (Input.GetMouseButtonUp(0)) { _last = -1; return; }
-            if (!held) return;
-            if (Kind == 5) { if (down) TwoPoints(sys, e, hit); }
-            else if (Kind == 0) { if (down) Splat(sys, e, hit); }
-            else if (Kind == 1) Line(sys, e, hit, true);
-            else if (Kind == 2) Line(sys, e, hit, false);
-            else if (Kind == 3) Smear(sys, e, hit);
-            else if (Kind == 6) Juice(sys, e, hit);
-            else if (Kind == 7) { if (down) JuiceAround(sys, e, hit); }
-            else Erase(sys, EraseOwn ? e.Index : -1, hit.Point, Radius);
+            if (HasHit && io.Wheel != 0f && Kind != 5)
+            {
+                // a tenth more or less each notch; a size typed past the slider's ends is only brought back towards them
+                _wheel = true;
+                float to = Size * Mathf.Pow(1.1f, io.Wheel);
+                Size = io.Wheel > 0f ? Mathf.Max(Size, Mathf.Min(to, 4f)) : Mathf.Min(Size, Mathf.Max(to, 0.2f));
+            }
+            if (io.Down)
+            {
+                if (HasHit) { Drawing = true; _kind = Kind; _of = e; if (Kind != 5) sys.Strokes.Begin(sys.Strands, Names[Kind]); }
+                else _theirs = true;
+            }
+            if (!Drawing || !HasHit) return;
+            sys.Strokes.Mark(sys.Strands, true);
+            try
+            {
+                if (Kind == 5) { if (io.Down) TwoPoints(sys, e, hit); }
+                else if (Kind == 0) { if (io.Down) Splat(sys, e, hit); }
+                else if (Kind == 1) Line(sys, e, hit, true);
+                else if (Kind == 2) Line(sys, e, hit, false);
+                else if (Kind == 3) Smear(sys, e, hit);
+                else if (Kind == 6) Juice(sys, e, hit);
+                else if (Kind == 7) { if (io.Down) JuiceAround(sys, e, hit); }
+                else Erase(sys, EraseOwn ? e.Index : -1, hit.Point, Radius);
+            }
+            finally { sys.Strokes.Mark(sys.Strands, false); }
+        }
+
+        /// <summary>The button was let go (or the brush put away): the stroke is whole, and can be undone.</summary>
+        private void Finish(GooSystem sys)
+        {
+            Drawing = false;
+            sys.Strokes.Mark(sys.Strands, true);
+            try { JuiceEnd(sys); }
+            finally { sys.Strokes.End(sys.Strands); }
+            _last = -1;
+        }
+
+        /// <summary>Takes the last stroke back; what it was, or null.</summary>
+        public string Undo(GooSystem sys)
+        {
+            if (Drawing) { Finish(sys); _theirs = true; }
+            _stroke.Clear();
+            _last = -1;
+            return sys.Strokes.Undo(sys);
+        }
+
+        /// <summary>Two points: a short right click lets go of the first point; a right drag moves the camera and keeps it.</summary>
+        private void ShortRight(PaintInput io)
+        {
+            if (Kind != 5) { _right = false; return; }
+            if (io.RightDown) { _right = true; _rightAt = io.At; _rightFar = 0f; }
+            if (!_right) return;
+            // the pointer may be held where it is while the camera moves: the mouse's own way counts too
+            _rightFar = Mathf.Max(_rightFar + 10f * io.Moved, (io.At - _rightAt).magnitude);
+            if (io.Right) return;
+            _right = false;
+            if (_rightFar < 6f) HasFirst = false;
         }
 
         // ------------------------------------------------------------------ juice (0.13.0)
@@ -316,19 +416,22 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         {
             var S = sys.Strands;
             int n = 0;
+            _rub.Clear();
             for (int i = 0; i < S.NCount; i++)
             {
                 // a two-point string's ends are taken away with their pair, not rubbed out
                 if (S.N[i].St == Ns.Dead || S.N[i].St == Ns.Held || S.N[i].Pin || (em >= 0 && S.N[i].Em != em)) continue;
                 if ((S.N[i].P - at).sqrMagnitude >= r * r) continue;
-                S.KillNode(i);
-                n++;
+                _rub.Add(i);
             }
-            n += sys.Pools.Erase(at, r, em);
+            sys.Strokes.Erasing(sys, _rub);
+            foreach (int i in _rub) { S.KillNode(i); n++; }
+            n += sys.Pools.Erase(at, r, em, sys.Strokes.Open ? i => sys.Strokes.Erasing(sys, ref sys.Pools.A[i]) : (System.Action<int>)null);
             Erased += n;
             return n;
         }
 
+        private readonly System.Collections.Generic.List<int> _rub = new System.Collections.Generic.List<int>();
         private GooHit _hit;
         private int _em = -1;            // the source painted with: only what its goo lands on is painted on
 
@@ -381,6 +484,9 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             if ((h.Point - First.Point).sqrMagnitude < 0.002f * 0.002f) return;
             HasFirst = false;
             Made = sys.Pairs.Make(e, First, h);
+            Made.Still = PairStill; Made.Bend = PairBend; Made.Swing = PairSwing;
+            sys.Strokes.Begin(sys.Strands, Names[5]);
+            sys.Strokes.Made(Made);
         }
 
         public static int Put(GooSystem sys, Emitter e, GooHit h, float vol)

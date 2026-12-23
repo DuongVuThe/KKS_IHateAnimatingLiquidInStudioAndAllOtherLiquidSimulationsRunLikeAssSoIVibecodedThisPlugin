@@ -83,6 +83,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                     data.data["recver"] = GooState.FrameVersion;
                     data.data["recems"] = string.Join(",", sys.Rec.Ids.Select(x => x.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToArray());
                     // which mesh each number in the frames means
+                    data.data["recrest"] = sys.Rec.WriteEras();
                     data.data["recmeshes"] = string.Join("\n", sys.Strands.Skin.Meshes.Select(m => (m.Rend != null ? m.OwnerKey : -1) + "|" + m.Path).ToArray());
                 }
             }
@@ -141,6 +142,9 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                         if (!d.ContainsKey(Pm.BurstJoin.ToString())) e.P[(int)Pm.BurstJoin] = 0f;
                         // 0.12.0: a puddle saved round before then was an exact oval
                         if (!d.ContainsKey(Pm.PudUneven.ToString())) e.P[(int)Pm.PudUneven] = 0f;
+                        // 0.18.0: a puddle was a flat film that nothing splashed out of
+                        float kind;
+                        if (!d.ContainsKey(Pm.PudDepth.ToString()) && d.TryGetValue(Pm.Kind.ToString(), out kind) && kind > 1.5f) e.P[(int)Pm.PudDepth] = e.P[(int)Pm.PudFoam] = e.P[(int)Pm.PudSplash] = 0f;
                         // 0.13.0: a fade burst was ordinary goo before
                         if (!d.ContainsKey(Pm.FbKeep.ToString())) e.P[(int)Pm.FbKeep] = 0f;
                         foreach (var p in Params.All) { float v; if (d.TryGetValue(p.Key, out v)) e.P[(int)p.Id] = v; }
@@ -213,7 +217,9 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             int recver = data.data.TryGetValue("recver", out ver) ? System.Convert.ToInt32(ver) : 1;
             object rece;
             data.data.TryGetValue("recems", out rece);
-            StartCoroutine(Later(goo as byte[], rec as byte[], recm as string, rece as string, recver, map, ids, ++_load));
+            object recr;
+            data.data.TryGetValue("recrest", out recr);
+            StartCoroutine(Later(goo as byte[], rec as byte[], recr as byte[], recm as string, rece as string, recver, map, ids, ++_load));
         }
 
         private static int _load;       // loads so far: one that is overtaken by the next gives up
@@ -224,7 +230,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         }
 
         /// <summary>Items finish building over the frames after the load event.</summary>
-        private static IEnumerator Later(byte[] goo, byte[] rec, string recm, string rece, int recver, System.Func<int, int> map, Dictionary<int, int> ids, int load)
+        private static IEnumerator Later(byte[] goo, byte[] rec, byte[] recr, string recm, string rece, int recver, System.Func<int, int> map, Dictionary<int, int> ids, int load)
         {
             var sys = GooSystem.Instance;
             sys.Loading = true;
@@ -233,7 +239,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             sys.RefreshSurfaces();
             foreach (var e in sys.Emitters) e.Evaluate(1f / 60f);
             // the recording first: it puts the meshes into its own order
-            try { if (rec != null) ReadRecording(sys, rec, recm, rece, recver, map, ids); }
+            try { if (rec != null) ReadRecording(sys, rec, recr, recm, rece, recver, map, ids); }
             catch (System.Exception ex)
             {
                 sys.Rec.Drop();
@@ -245,7 +251,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             GooPlugin.Log.LogInfo("Goo restored: " + sys.Emitters.Count + " emitter(s), " + sys.Strands.Alive + " blobs, " + sys.Pools.Alive + " pool pieces.");
         }
 
-        private static void ReadRecording(GooSystem sys, byte[] rec, string meshes, string ems, int recver, System.Func<int, int> map, Dictionary<int, int> ids)
+        private static void ReadRecording(GooSystem sys, byte[] rec, byte[] rests, string meshes, string ems, int recver, System.Func<int, int> map, Dictionary<int, int> ids)
         {
             if (recver > GooState.FrameVersion) { GooPlugin.Log.LogWarning("Goo recorded by a newer version."); return; }
             // the frames carry mesh numbers: the meshes must get the same numbers again
@@ -294,6 +300,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                         sys.Rec.Tail.Add(recver < GooState.FrameVersion ? GooState.Convert(sys, f, recver) : f);
                     }
                 }
+                if (rests != null) sys.Rec.ReadEras(rests);
                 sys.Rec.SaveInScene = true;
             }
         }
@@ -358,6 +365,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         private static void ApplySource(Emitter e, Dictionary<string, float> d)
         {
             ApplyLook(e.Look, d);
+            // 0.17.0: a saved FADE BURST gets the new flight (its new settings' defaults), and its highlights too
+            if (!d.ContainsKey("look.Shine") && e[Pm.FbKeep] > 0.5f && e.Look.Glint > 0f) e.Look.Shine = 0.8f;
             System.Func<string, float, float> n = (k, v) => d.ContainsKey(k) ? d[k] : v;
             e.ClearAtLoop = n("clearloop", 0) > 0.5f; e.ClearFade = n("clearfade", 0);
             e.MaxBlobs = Mathf.Clamp((int)n("maxblobs", 1200), 200, StrandSolver.HardMax);

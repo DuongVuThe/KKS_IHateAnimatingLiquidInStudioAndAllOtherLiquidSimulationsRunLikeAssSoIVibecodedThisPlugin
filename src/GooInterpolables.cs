@@ -46,7 +46,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             new[] { "look_Light", "Scene light", "Light" }, new[] { "line", "Outline", "LineAlpha" }, new[] { "look_LineWidth", "Outline width", "LineWidth" },
             new[] { "look_EdgeSoft", "Edge softness", "EdgeSoft" }, new[] { "look_Iso", "Fatness (inverted)", "Iso" }, new[] { "look_MergeRange", "Merge depth", "MergeRange" },
             new[] { "look_Clarity", "Clear inside", "Clarity" }, new[] { "look_Rim", "Bright rim", "Rim" }, new[] { "look_RimWidth", "Rim width", "RimWidth" },
-            new[] { "look_Glint", "Glints", "Glint" }, new[] { "look_GlintSize", "Glint size", "GlintSize" }, new[] { "look_Glow", "Glow", "Glow" }, new[] { "look_GlowWidth", "Glow width", "GlowWidth" }, new[] { "look_Contour", "Contour", "Contour" },
+            new[] { "look_Glint", "Glints", "Glint" }, new[] { "look_GlintSize", "Glint size", "GlintSize" }, new[] { "look_Shine", "Shine on thin goo", "Shine" }, new[] { "look_Glow", "Glow", "Glow" }, new[] { "look_GlowWidth", "Glow width", "GlowWidth" }, new[] { "look_Contour", "Contour", "Contour" },
             new[] { "look_Bias", "Surface overlap", "Bias" }, new[] { "look_FieldScale", "Detail", "FieldScale" },
         };
 
@@ -134,6 +134,10 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             n += Pair("pr_thick", "Thickness", false, p => p.Thick, (p, v) => p.Thick = Mathf.Max(0.01f, v));
             n += Pair("pr_spread", "Spread (cm)", false, p => p.Spread * 100f, (p, v) => p.Spread = Mathf.Max(0f, v / 100f));
             n += Pair("pr_through", "Pass through surfaces", true, p => p.Through ? 1f : 0f, (p, v) => p.Through = v > 0.5f);
+            // 0.19.0: strings without physics
+            n += Pair("pr_still", "No physics", true, p => p.Still ? 1f : 0f, (p, v) => p.Still = v > 0.5f);
+            n += Pair("pr_bend", "Bends down", false, p => p.Bend, (p, v) => p.Bend = v);
+            n += Pair("pr_swing", "Swings", false, p => p.Swing, (p, v) => p.Swing = Mathf.Max(0f, v));
             Count = n;
             GooPlugin.Log.LogInfo("Registered " + n + " goo interpolables with Timeline.");
         }

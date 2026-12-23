@@ -148,6 +148,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             {
                 if (B[i].St != 2 || B[i].Surf != surf) continue;
                 GooHit hit;
+                if (skin.Carry(surf, ref B[i].At)) continue;
                 if (skin.ClosestOn(surf, B[i].P - B[i].N * Lift(ref B[i]), reach, B[i].N, out hit)) { B[i].At = hit.At; B[i].N = hit.Normal; }
                 else Loose(ref B[i]);
             }

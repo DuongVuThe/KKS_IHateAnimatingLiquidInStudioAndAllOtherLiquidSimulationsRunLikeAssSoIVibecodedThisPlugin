@@ -586,6 +586,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         /// <summary>0.13.0, clear liquid (juice): an inside with hardly any fill, a bright line inside the edge, big hard
         /// highlights on what is thick, and a faint halo. All 0: as before.</summary>
         public float Clarity, Rim, RimWidth = 2f, Glint, GlintSize = 0.12f, Glow, GlowWidth = 6f, Contour;
+        /// <summary>0.17.0: a hard light along the middle of a FADE BURST's strands, also where they are too thin for glints.</summary>
+        public float Shine;
         /// <summary>0.7.0: render queue the goo is sorted at; below 0: last, after everything see-through (as before).</summary>
         public float Queue = -1f;
         /// <summary>0.7.0, with a queue: solid goo hides what is drawn after it behind it.</summary>
@@ -601,7 +603,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             DepthRelief = o.DepthRelief; Shade = o.Shade; Spec = o.Spec; SpecSize = o.SpecSize; Light = o.Light;
             Head = o.Head; Tail = o.Tail; ShadeCol = o.ShadeCol; Line = o.Line; SpecCol = o.SpecCol;
             Queue = o.Queue; WriteDepth = o.WriteDepth;
-            Clarity = o.Clarity; Rim = o.Rim; RimWidth = o.RimWidth; Glint = o.Glint; GlintSize = o.GlintSize; Glow = o.Glow; GlowWidth = o.GlowWidth; Contour = o.Contour;
+            Clarity = o.Clarity; Rim = o.Rim; RimWidth = o.RimWidth; Glint = o.Glint; GlintSize = o.GlintSize; Glow = o.Glow; GlowWidth = o.GlowWidth; Contour = o.Contour; Shine = o.Shine;
         }
 
         /// <summary>
@@ -614,7 +616,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 && Relief == o.Relief && LineWidth == o.LineWidth && LineAlpha == o.LineAlpha && AlphaHead == o.AlphaHead && AlphaTail == o.AlphaTail
                 && Fresnel == o.Fresnel && FresnelPow == o.FresnelPow && DepthRelief == o.DepthRelief && Shade == o.Shade && Spec == o.Spec
                 && SpecSize == o.SpecSize && Light == o.Light && Head == o.Head && Tail == o.Tail && ShadeCol == o.ShadeCol && Line == o.Line && SpecCol == o.SpecCol
-                && Clarity == o.Clarity && Rim == o.Rim && RimWidth == o.RimWidth && Glint == o.Glint && GlintSize == o.GlintSize && Glow == o.Glow && GlowWidth == o.GlowWidth && Contour == o.Contour
+                && Clarity == o.Clarity && Rim == o.Rim && RimWidth == o.RimWidth && Glint == o.Glint && GlintSize == o.GlintSize && Glow == o.Glow && GlowWidth == o.GlowWidth && Contour == o.Contour && Shine == o.Shine
                 && Queue == o.Queue && WriteDepth == o.WriteDepth);
         }
 
@@ -627,7 +629,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             m.SetFloat("_Fresnel", Fresnel); m.SetFloat("_FresnelPow", FresnelPow);
             m.SetFloat("_Shade", Shade); m.SetFloat("_SpecAmount", Spec); m.SetFloat("_SpecSize", SpecSize);
             m.SetFloat("_LineAlpha", LineAlpha); m.SetFloat("_DepthRelief", DepthRelief); m.SetFloat("_Light", Light);
-            m.SetFloat("_Clarity", Clarity); m.SetFloat("_Rim", Rim); m.SetFloat("_Glint", Glint); m.SetFloat("_GlintSize", GlintSize); m.SetFloat("_Glow", Glow);
+            m.SetFloat("_Clarity", Clarity); m.SetFloat("_Rim", Rim); m.SetFloat("_Glint", Glint); m.SetFloat("_GlintSize", GlintSize); m.SetFloat("_Glow", Glow); m.SetFloat("_Shine", Shine);
         }
 
         // what a shader preset holds: all of the look but how fine it is worked out and how far it lies off surfaces

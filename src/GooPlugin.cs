@@ -24,17 +24,22 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         /// <summary>Kept from String Goo: scenes, Timeline keys and the config file are saved under it.</summary>
         public const string Guid = "studio.string.goo";
         public const string Name = "IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIVibecodedThisPlugin";
-        public const string Version = "0.15.0";
+        public const string Version = "0.19.2";
 
         internal static ManualLogSource Log;
         internal static ConfigEntry<KeyboardShortcut> WindowHotkey;
         internal static ConfigEntry<string> ClosedFolds;
+        internal static ConfigEntry<bool> PairStill;
+        internal static ConfigEntry<float> PairBend, PairSwing;
 
         private void Awake()
         {
             Log = Logger;
             WindowHotkey = Config.Bind("General", "WindowHotkey", new KeyboardShortcut(KeyCode.G, KeyCode.LeftControl, KeyCode.LeftAlt), "Opens the plugin window.");
             ClosedFolds = Config.Bind("General", "ClosedFolds", "", "Which sections of the window are folded (kept by the window).");
+            PairStill = Config.Bind("New two-point strings", "NoPhysics", false, "New two-point strings keep their shape (as last chosen in the window).");
+            PairBend = Config.Bind("New two-point strings", "BendsDown", 0.1f, "How far they hang, times the way between their ends (as last chosen in the window).");
+            PairSwing = Config.Bind("New two-point strings", "Swings", 0f, "How much they swing behind a moving body, 0 to 1 (as last chosen in the window).");
             if (!StudioAPI.InsideStudio) return;
 
             GooSystem.Create();
@@ -50,6 +55,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             yield return null;
             GooInterpolables.RegisterAll();
             MaskPass.Hook();
+            StudioUndo.Hook();
         }
 
         private void OnApplicationQuit() { ParallelFor.Shutdown(); }

@@ -419,7 +419,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
 
         // ------------------------------------------------------------------ a burst that keeps its shape (0.13.0)
 
-        private struct Jet { public float T; public Vector3 Dir; public float Far; public bool Drop; public int Root; }
+        private struct Jet { public float T; public Vector3 Dir; public float Far; public bool Drop; public int Root; public float Speed; }
         private readonly List<Jet> _jets = new List<Jet>();
         private float _jetT;
 
@@ -427,8 +427,30 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         /// FADE BURST as juice: crooked strands and a few round drops. Where each blob will stop is worked out first,
         /// and it leaves as fast as that is far; all slow down alike. So a strand is a small copy of itself that grows,
         /// and no string physics touches it (Node.Keep).
+        /// 0.17.0: on top of that they fly on (Node.Fly), and no two bursts are alike.
         /// </summary>
         private void StartJuice()
+        {
+            uint others = Dice();
+            try { PlanJuice(); }
+            finally { _dice = S.Rand; S.Rand = others; }
+        }
+
+        // 0.17.0: its own dice, which start over with Timeline's loop: every pass has the same bursts, and no other goo
+        // is thrown differently because of them
+        private uint _dice;
+
+        /// <summary>Timeline's loop starts: the first burst in it is the same one each time.</summary>
+        public void JuiceLoop() { _dice = 0; }
+
+        private uint Dice()
+        {
+            uint others = S.Rand;
+            S.Rand = _dice != 0 ? _dice : (uint)(Index + 1) * 2654435761u | 1u;    // not Id: that is a new one each time a scene opens
+            return others;
+        }
+
+        private void PlanJuice()
         {
             if (_jets.Count == 0) _jetT = 0f;
             Vector3 right, fwd;
@@ -437,6 +459,15 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             float wide = this[Pm.BurstSpread] * Mathf.Deg2Rad, uneven = this[Pm.BurstUneven], turn = S.Rnd() * 6.2831853f;
             // even over the ring between the open middle and the spread
             float c0 = Mathf.Cos(wide * this[Pm.FbMiddle]), c1 = Mathf.Cos(wide);
+            float varied = Mathf.Clamp01(this[Pm.FbVaried]), size = Mathf.Exp(0.6f * varied * (S.Rnd() - 0.5f));
+            if (n > 0) n = Mathf.Max(1, Mathf.RoundToInt(n * (1f + 0.9f * varied * (S.Rnd() - 0.5f))));
+            nd = Mathf.RoundToInt(nd * (1f + 1.2f * varied * (S.Rnd() - 0.5f)));
+            // it leans a little to one side
+            float la = S.Rnd() * 6.2831853f, lean = 0.3f * varied * S.Rnd();
+            Vector3 axis = (Src.Dir + (right * Mathf.Cos(la) + fwd * Mathf.Sin(la)) * lean).normalized;
+            // one or two long streaks among shorter ones
+            int long1 = (int)(S.Rnd() * n), long2 = S.Rnd() < 0.5f ? (int)(S.Rnd() * n) : -1;
+            float fly = this[Pm.FbFly];
             int first = _jets.Count;
             for (int i = 0; i < n + nd; i++)
             {
@@ -446,18 +477,20 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 {
                     // past the tip of a strand, a little beside it
                     var j = _jets[first + (int)(S.Rnd() * n) % n];
-                    _jets.Add(new Jet { T = j.T, Dir = (j.Dir + S.RndDir() * 0.12f).normalized, Far = j.Far * (1.12f + 0.3f * S.Rnd()), Drop = true, Root = -1 });
+                    _jets.Add(new Jet { T = j.T, Dir = (j.Dir + S.RndDir() * 0.12f).normalized, Far = j.Far * (1.12f + 0.3f * S.Rnd()), Drop = true, Root = -1, Speed = fly * (0.8f + 0.7f * S.Rnd()) });
                     continue;
                 }
                 if (drop) { a = S.Rnd() * 6.2831853f; c = Mathf.Lerp(c0, c1, S.Rnd()); }
-                else { a = turn + (i + 0.6f * (S.Rnd() - 0.5f)) * 6.2831853f / n; c = Mathf.Lerp(c0, c1, 0.15f + 0.85f * S.Rnd()); }
+                else { a = turn + (i + (0.6f + 0.9f * varied) * (S.Rnd() - 0.5f)) * 6.2831853f / n; c = Mathf.Lerp(c0, c1, 0.15f + 0.85f * S.Rnd()); }
                 float s = Mathf.Sqrt(Mathf.Max(0f, 1f - c * c));
+                float q = S.Rnd(), much = drop ? size : i == long1 || i == long2 ? size * (1f + 0.6f * varied) : size * Mathf.Lerp(1f, 0.4f + 0.75f * q, varied);
                 _jets.Add(new Jet
                 {
                     T = _jetT + this[Pm.BurstTime] * S.Rnd(),
-                    Dir = (Src.Dir * c + (right * Mathf.Cos(a) + fwd * Mathf.Sin(a)) * s).normalized,
-                    Far = this[Pm.FbReach] * Mathf.Lerp(1f, 0.45f + 0.75f * S.Rnd(), uneven) * (drop ? 0.7f + 0.6f * S.Rnd() : 1f),
+                    Dir = (axis * c + (right * Mathf.Cos(a) + fwd * Mathf.Sin(a)) * s).normalized,
+                    Far = this[Pm.FbReach] * much * Mathf.Lerp(1f, 0.45f + 0.75f * S.Rnd(), uneven) * (drop ? 0.7f + 0.6f * S.Rnd() : 1f),
                     Drop = drop,
+                    Speed = fly * Mathf.Sqrt(much) * (0.85f + 0.3f * S.Rnd()) * (drop ? 0.9f + 0.5f * S.Rnd() : 1f),
                 });
             }
         }
@@ -466,6 +499,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         {
             bool was = S.Unlimited;
             S.Unlimited = true;
+            uint others = Dice();
             try
             {
                 for (int i = 0; i < _jets.Count; i++)
@@ -475,13 +509,38 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                     _jets.RemoveAt(i--);
                 }
             }
-            finally { S.Unlimited = was; }
+            finally { S.Unlimited = was; _dice = S.Rand; S.Rand = others; }
             _jetT += dt;
         }
 
         private const int PathMost = 64;
         private readonly Vector3[] _path = new Vector3[PathMost + 1], _head = new Vector3[PathMost + 1];
         private readonly float[] _fat = new float[PathMost + 1], _way = new float[PathMost + 1];
+        private readonly bool[] _gap = new bool[PathMost + 1];
+
+        /// <summary>
+        /// 0.17.0: where a strand of n blobs tears: at its thin places, at uneven distances. Into _gap; the blobs beside a
+        /// gap get thinner, so that the dashes have rounded ends.
+        /// </summary>
+        private void Gaps(int n, float far)
+        {
+            for (int k = 0; k <= n; k++) _gap[k] = false;
+            float tears = Mathf.Clamp01(this[Pm.FbBreak]);
+            if (tears <= 0f) return;
+            float dash = Mathf.Lerp(0.8f, 0.16f, Mathf.Sqrt(tears)) * n;
+            float at = dash * (0.3f + 0.7f * S.Rnd());
+            while (at < n - 1.5f)
+            {
+                int best = Mathf.Clamp(Mathf.RoundToInt(at), 1, n - 2), c = best;
+                for (int k = Mathf.Max(1, c - 2); k <= Mathf.Min(n - 2, c + 2); k++) if (_fat[k] < _fat[best]) best = k;
+                _gap[best] = true;
+                if (S.Rnd() < 0.35f + 0.4f * tears && best + 1 <= n - 2) _gap[best + 1] = true;
+                at = best + Mathf.Max(3f, dash * (0.45f + 1.1f * S.Rnd()));
+            }
+            for (int k = 1; k < n; k++)
+                if (_gap[k]) _fat[k] *= 0.7f;
+                else if (_gap[k - 1] || _gap[k + 1]) _fat[k] *= 0.85f;
+        }
 
         private void Shoot(Jet j)
         {
@@ -490,25 +549,28 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             {
                 // mostly small ones, now and then a big one
                 float q = S.Rnd();
-                Kept(j.Dir * j.Far, thick * (0.35f + 0.8f * q * q), 1f);
+                Kept(j.Dir * j.Far, thick * (0.3f + 0.65f * q * q), 1f, j.Dir * j.Speed, false);
                 return;
             }
             // no two strands alike
             thick *= 1f + 0.9f * vary * (S.Rnd() - 0.5f);
             int n = Steps(j.Far, thick, 6);
-            Path(j.Dir, j.Dir, j.Far, n, thick, vary);
+            Path(j.Dir, j.Dir, j.Far, n, thick, vary, 0.22f);
+            Gaps(n, j.Far);
+            Vector3 stretch = j.Dir * (0.25f * j.Speed), whole = j.Dir * (0.85f * j.Speed);
             int prev = Hold(0, Vector3.zero, 1e-9f);
             if (prev >= 0)
             {
                 S.N[prev].Keep = true; S.N[prev].Width = S.N[prev].R = S.N[prev].Rd = _fat[0]; S.N[prev].Webbed = true;
-                Fading(prev);
-                if (this[Pm.BurstCling] < 0.995f) _roots.Add(new KeyValuePair<int, float>(prev, 0.05f + this[Pm.BurstCling] * 1.5f));
+                Flying(prev, 0f, whole, false);
+                // it lets go while the strand is still shooting out
+                _roots.Add(new KeyValuePair<int, float>(prev, 0.5f * this[Pm.FbOut]));
             }
             float seed = S.Rnd();
             int fork = n >= 8 && S.Rnd() < 0.35f ? n / 4 + (int)(S.Rnd() * (n / 2)) : -1, at = -1;
             for (int k = 1; k <= n; k++)
             {
-                int i = Kept(_path[k], _fat[k], k / (float)n);
+                int i = Kept(_path[k], _fat[k], k / (float)n, whole + stretch * (k / (float)n), _gap[k]);
                 if (i < 0) return;
                 S.N[i].Seed = Mathf.Repeat(seed + 12f * _way[k], 1f);
                 if (prev >= 0) S.NewLink(prev, i, 0.003f);
@@ -521,13 +583,15 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             side = (side - j.Dir * Vector3.Dot(side, j.Dir)).normalized;
             float left = Mathf.Max(0.02f, j.Far * (1f - fork / (float)n) * (0.5f + 0.4f * S.Rnd())), root = _fat[fork], s0 = _way[fork], thin = 0.7f * thick;
             int m = Steps(left, thin, 4);
-            Path(head, (j.Dir + side * (0.6f + 0.6f * S.Rnd())).normalized, left, m, thin, vary);
+            Path(head, (j.Dir + side * (0.4f + 0.5f * S.Rnd())).normalized, left, m, thin, vary, 0.6f);
+            Gaps(m, left);
             prev = at;
             for (int k = 1; k <= m; k++)
             {
                 // out of the strand it starts as thick as it, never thicker
                 float w = Mathf.Lerp(Mathf.Min(_fat[k], 0.8f * root), _fat[k], Mathf.Clamp01((k - 1) / 3f));
-                int i = Kept(from + _path[k], w, Mathf.Lerp(fork / (float)n, 1f, k / (float)m));
+                float f = Mathf.Lerp(fork / (float)n, 1f, k / (float)m);
+                int i = Kept(from + _path[k], w, f, whole + stretch * f + _head[k] * (0.1f * j.Speed * k / m), _gap[k]);
                 if (i < 0) return;
                 S.N[i].Seed = Mathf.Repeat(seed + 12f * (s0 + _way[k]), 1f);
                 S.NewLink(prev, i, 0.003f, true);
@@ -541,24 +605,24 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         /// A crooked way from 0 along `dir`, `far` long, in n steps, and how thick it is at each: it leaves along `head`,
         /// swings slowly from side to side and never bends sharply (JuiceShape). Into _path, _head, _fat, _way.
         /// </summary>
-        private void Path(Vector3 head, Vector3 dir, float far, int n, float thick, float vary)
+        private void Path(Vector3 head, Vector3 dir, float far, int n, float thick, float vary, float fine)
         {
             float crook = this[Pm.FbCrook], step = far / n;
             Vector3 u = Vector3.Cross(dir, Mathf.Abs(dir.y) < 0.9f ? Vector3.up : Vector3.right).normalized, v = Vector3.Cross(dir, u), d = head, p = Vector3.zero;
             var sway = new JuiceSway();
-            // a short strand has its bends closer together
-            float shorter = Mathf.Clamp(far / 0.1f, 0.4f, 1f);
-            sway.Start(S, shorter * JuiceShape.BendShort, shorter * JuiceShape.BendLong);
+            // 0.17.0: one or two slow bends, however long it is: it is quick
+            sway.Start(S, 0.45f * far, 0.95f * far);
             var width = new JuiceWidth();
             width.Start(S, thick, vary);
             _path[0] = p; _head[0] = d; _way[0] = 0f;
             for (int k = 0; k <= n; k++)
             {
                 float s = k * step, w = JuiceWidth.Tip(width.At(S, s), (far - s) / thick, vary);
-                _fat[k] = thick * w;
+                // fine at the root, thickest near the tip: `thick` is what it is there
+                _fat[k] = Mathf.Max(0.0004f, Mathf.Min(thick, thick * w / 1.45f) * Mathf.Lerp(fine, 1f, Mathf.SmoothStep(0f, 1f, s / (0.7f * far))));
                 _way[k] = s;
                 if (k == 0) continue;
-                Vector2 q = sway.At(S, s - 0.5f * step) * (1.1f * crook);
+                Vector2 q = sway.At(S, s - 0.5f * step) * (0.7f * crook);
                 d = JuiceShape.Turn(d, (dir + u * q.x + v * q.y).normalized, step, Mathf.Max(0.8f * thick, Mathf.Min(_fat[k - 1], _fat[k])));
                 p += d * step;
                 _path[k] = p; _head[k] = d;
@@ -568,21 +632,45 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             for (int k = 1; k <= n; k++) _path[k] *= longer;
         }
 
-        /// <summary>A blob that will stop `way` from the source; f: how far along its strand, for how much it falls.</summary>
-        private int Kept(Vector3 way, float width, float f)
+        /// <summary>A blob that shoots out to `way` from the source and flies on at `fly`; f: how far along its strand; gap: between two dashes.</summary>
+        private int Kept(Vector3 way, float width, float f, Vector3 fly, bool gap)
         {
             float brake = 2.3f / Mathf.Max(0.02f, this[Pm.FbOut]);
             // what it covers in all, in the solver's steps
             float h = StrandSolver.Step / 2f, e = Mathf.Exp(-brake * h), speed = (1f - e) / (e * h);
-            int i = S.NewNode(Src.Pos + way * 0.03f, way * speed + Src.Vel * (0.3f * f), Mathf.Max(1e-10f, 4.18879f * width * width * width), Index, this[Pm.Lifetime]);
+            int i = S.NewNode(Src.Pos + way * 0.03f, way * speed, Mathf.Max(1e-10f, 4.18879f * width * width * width), Index, this[Pm.Lifetime]);
             if (i < 0) return -1;
             ref Node n = ref S.N[i];
             n.Keep = true; n.Width = n.R = n.Rd = width; n.Webbed = true;
-            n.Brake = brake; n.Sag = this[Pm.Gravity] * this[Pm.FbFall] * f;
+            n.Brake = brake;
             n.Ignore = 0.05f;
-            Fading(i);
+            Flying(i, f, fly, gap);
             return i;
         }
+
+        /// <summary>0.17.0: it flies on by itself at `fly` and what the source did just now, and vanishes from the root to the tip.</summary>
+        private void Flying(int i, float f, Vector3 fly, bool gap)
+        {
+            Fading(i);
+            ref Node n = ref S.N[i];
+            n.Flies = true;
+            n.Brake = 2.3f / Mathf.Max(0.02f, this[Pm.FbOut]);
+            n.Shot = n.V;
+            n.Fly = fly + Vector3.ClampMagnitude(Src.Vel, 1.5f) * Mathf.Clamp01(this[Pm.FbFly] / 0.3f);
+            n.Sag = 1.5f * this[Pm.FbFall] * (0.8f + 0.4f * f);
+            float after = this[Pm.FadeAfter], time = Mathf.Max(0.05f, this[Pm.FadeTime]), tears = Mathf.Clamp01(this[Pm.FbBreak]);
+            // all of it is gone when Fades after and Fade time are over
+            float late = 0.5f * tears * time;
+            n.FadeAt = n.Age + Mathf.Max(0.001f, after + late * f);
+            n.FadeFor = time - late;
+            if (!gap) return;
+            n.Thin = true;
+            n.FadeAt = n.Age + Mathf.Max(0.001f, 0.8f * this[Pm.FbOut] + (after + late) * f * Mathf.Lerp(1f, 0.5f, tears));
+            n.FadeFor = Mathf.Min(n.FadeFor, 0.12f);
+        }
+
+        /// <summary>A saved root of a burst that was on its way: it need not wait.</summary>
+        public void LetRootGo(int i) => _roots.Add(new KeyValuePair<int, float>(i, 0f));
 
         private float _filmVol, _filmLeft;
         private bool _burstFade;
@@ -792,9 +880,33 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 S.N[n].St = Ns.Free;
                 S.N[n].Holder = -1;
                 S.N[n].V = Vector3.zero;
+                S.N[n].Shot = Vector3.zero;
+                if (S.N[n].Flies) Follow(n);
                 S.N[n].O = S.N[n].P;
                 S.N[n].Ignore = 0.02f;
             }
+        }
+
+        /// <summary>A root just let go: it goes on in line with its strand, as if it had never been held.</summary>
+        private void Follow(int n)
+        {
+            int m = Next(n, -1);
+            if (m < 0 || !S.N[m].Flies || S.N[m].St != Ns.Free) return;
+            S.N[n].Shot = S.N[m].Shot; S.N[n].Fly = S.N[m].Fly; S.N[n].V = S.N[m].V;
+            int o = Next(m, n);
+            if (o < 0 || S.N[o].St != Ns.Free) return;
+            S.N[n].P = 2f * S.N[m].P - S.N[o].P;
+        }
+
+        private int Next(int i, int not)
+        {
+            for (int k = 0; k < S.LCount; k++)
+            {
+                if (!S.L[k].Alive || S.L[k].Web) continue;
+                int o = S.L[k].A == i ? S.L[k].B : S.L[k].B == i ? S.L[k].A : -1;
+                if (o >= 0 && o != not && Alive(o)) return o;
+            }
+            return -1;
         }
 
         // ------------------------------------------------------------------ pouring

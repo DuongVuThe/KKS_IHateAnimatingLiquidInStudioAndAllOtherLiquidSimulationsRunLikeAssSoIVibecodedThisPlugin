@@ -13,7 +13,7 @@ Shader "StringGoo/Composite"
             #include "UnityCG.cginc"
 
             sampler2D _GooField, _GooColour, _GooGone;
-            float _GooHasGone, _Clarity, _Rim, _RimWidth, _Glint, _GlintSize, _Glow, _GlowWidth, _Contour;
+            float _GooHasGone, _Clarity, _Rim, _RimWidth, _Glint, _GlintSize, _Glow, _GlowWidth, _Contour, _Shine;
             float4 _GooFieldTexel;
             float4 _GooRect;
             float _GooFade, _GooMask;
@@ -113,7 +113,10 @@ Shader "StringGoo/Composite"
                     return float4(under.rgb * (1 - _GooMask), under.a);
                 }
 
-                float white = saturate(f.g / max(1e-4, f.r));
+                // 0.17.0: a fade burst's strands say so by a white no other goo has (GooSystem, `flying`)
+                float raw = f.g / max(1e-4, f.r);
+                float flying = _Shine > 0.001 ? smoothstep(1.1, 1.6, raw) : 0;
+                float white = lerp(saturate(raw), 0.6, flying);
                 float thick = saturate((d - _Iso) / (1.35 - _Iso));
                 // the shape of it: domes from the field, the pile from its depth
                 float zc = f.b / max(1e-4, f.r);
@@ -179,6 +182,15 @@ Shader "StringGoo/Composite"
                     gl = saturate(gl * body * _Glint);
                     col = lerp(col, _ColSpec.rgb, gl);
                     alpha = max(alpha, gl);
+                }
+                // 0.17.0: a hard light along the middle of a flying strand where it is thickest. Bubbles have none (GooBubble)
+                if (flying > 0.001)
+                {
+                    float2 o = px * _RimWidth * 1.25;
+                    float ridge = d - 0.25 * (Dens(uv + float2(o.x, 0)) + Dens(uv - float2(o.x, 0)) + Dens(uv + float2(0, o.y)) + Dens(uv - float2(0, o.y)));
+                    float sl = smoothstep(0.05, 0.12, ridge) * smoothstep(0.12, 0.3, thick) * _Shine * flying;
+                    col = lerp(col, _ColSpec.rgb, sl);
+                    alpha = max(alpha, sl);
                 }
 
                 float there = There(uv, f.r);

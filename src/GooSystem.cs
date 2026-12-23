@@ -42,12 +42,14 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         public bool ScreenOnly => Lod && !Capturing && !Rec.Recording && _cam != null && _cam.targetTexture == null;
 
         // the camera's view, a little wider: goo outside it gets no splats on screen
-        private readonly Plane[] _view = new Plane[6];
+        private readonly Vector4[] _view = new Vector4[6];
+        private readonly Plane[] _planes = new Plane[6];
         private bool _cull;
 
         private bool Seen(Vector3 p, float r)
         {
-            for (int k = 0; k < 6; k++) if (_view[k].GetDistanceToPoint(p) < -r) return false;
+            var v = _view;
+            for (int k = 0; k < 6; k++) if (v[k].x * p.x + v[k].y * p.y + v[k].z * p.z + v[k].w < -r) return false;
             return true;
         }
 
@@ -199,6 +201,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             Strands.Clear(false);
             Pools.Clear(false);
             Pairs.Clear();
+            Strokes.Clear();
             System.Array.Clear(_held, 0, _held.Length);
             Rec.Drop();
             Rec.SaveInScene = false;
@@ -478,7 +481,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         }
 
         /// <summary>Moves the surfaces to where they are this frame.</summary>
-        public void PlaceSurfaces(float ahead)
+        /// <summary>`shown`: the goo is a recorded frame, whose anchors GooRecording puts onto the meshes of now.</summary>
+        public void PlaceSurfaces(float ahead, bool shown = false)
         {
             Vector3 min = Vector3.one * 1e9f, max = -min;
             bool any = false;
@@ -496,15 +500,18 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             // no goo, and none leaving a source this frame: the meshes near a source keep their shapes ready but are not
             // posed (that is most of what a character costs); the first goo finds them posed in the next frame's pass
             bool goo = Strands.Alive > 0 || Pools.Alive > 0 || Rain.Any || Foam.Any;
-            // a puddle stirred by bodies needs their shapes where it is, goo or not
-            if (Puddles.Extent(ref min, ref max, ref any)) goo = true;
             for (int i = 0; i < Emitters.Count && !goo; i++) goo = Emitters[i].Busy;
+            // a puddle stirred by bodies needs their shapes where it is, goo or not; without goo only their points
+            SkinMesh.Loose = !goo;
+            if (Puddles.Extent(ref min, ref max, ref any)) goo = true;
             // an export, or goo being put back, waits until every shape is made
             Strands.Skin.Frame(min, max, any, Capturing || Loading, goo);
             // a mesh swapped for another under the goo (BubbleBody set a body up or let it go): onto the new one
             foreach (int surf in Strands.Skin.SwappedNow)
             {
-                int fell = Strands.Reanchor(surf, 0.015f) + Pools.Reanchor(Strands.Skin, surf, 0.015f);
+                int fell = shown ? 0 : Strands.Reanchor(surf, 0.015f) + Pools.Reanchor(Strands.Skin, surf, 0.015f);
+                Pairs.Refit(Strands, surf);
+                Strokes.Refit(Strands, surf);
                 Foam.Reanchor(Strands.Skin, surf, 0.015f);
                 SwapNote = Strands.Skin.Meshes[surf].Rend.name + " swapped at frame " + Time.frameCount + ": " + fell + " fell";
             }
@@ -626,7 +633,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 }
                 // the button, with painted goo: the two-point strings go too (Undo clear brings them back). Not a keyed
                 // clear: that would take them for good on the first loop
-                if (fromButton && !ProtectPaint) Pairs.RemoveAll(this);
+                if (fromButton && !ProtectPaint) { Pairs.RemoveAll(this); Strokes.Clear(); }
                 foreach (var e in Emitters) e.Reset();
             });
         }
@@ -675,8 +682,11 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         /// <summary>Painted goo too, at once.</summary>
         public void ClearEverything()
         {
-            Live(() => { _undo = GooState.Write(this); Rain.Clear(); Foam.Clear(); Strands.Clear(false); Pools.Clear(false); Pairs.RemoveAll(this); });
+            Live(() => { _undo = GooState.Write(this); Rain.Clear(); Foam.Clear(); Strands.Clear(false); Pools.Clear(false); Pairs.RemoveAll(this); Strokes.Clear(); });
         }
+
+        /// <summary>0.19.0: the brush's last strokes.</summary>
+        public readonly StrokeLog Strokes = new StrokeLog();
 
         private byte[] _undo;
         public bool CanUndo => _undo != null;
@@ -803,6 +813,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         }
 
         private int _lateDone = -1;
+        private bool _still;          // goo stands still this frame
 
         /// <summary>
         /// What lies on characters is put where they are now, and only then the list of what is drawn is made. Once per
@@ -819,8 +830,12 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 Strands.Skin.Refresh(); t = Prof.Lap(Prof.Refresh, t);
                 if (!Rec.Playing(this)) { for (int i = 0; i < Emitters.Count; i++) { Emitters[i].Src.Late(); Emitters[i].Second.Late(); } Strands.FollowHeld(); }
                 t = Prof.Lap(Prof.Places, t);
-                Strands.FollowSkin(Rec.Playing(this)); t = Prof.Lap(Prof.FollowStrands, t);
-                Pools.FollowSkin(Strands.Skin, Rec.Playing(this)); t = Prof.Lap(Prof.FollowPools, t);
+                Strands.FollowSkin(Rec.Playing(this));
+                if (!Rec.Playing(this)) Pairs.Pose(Strands, 0f, _still);
+                t = Prof.Lap(Prof.FollowStrands, t);
+                Pools.FollowSkin(Strands.Skin, Rec.Playing(this));
+                if (Foam.Any) Foam.Follow(this);
+                t = Prof.Lap(Prof.FollowPools, t);
                 for (int i = 0; i < _meshes.Count; i++) _meshes[i].Splats.Clear();
                 MakeSplats(); t = Prof.Lap(Prof.Splats, t);
                 Draw.Upload(Emitters.Count, _lookOf ?? (_lookOf = LookOf)); Prof.Lap(Prof.Upload, t);
@@ -873,7 +888,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 foreach (var e in Emitters) e.FoamTrigger(playing);
                 RainLive(delta, playing);
                 PlayRecording();
-                Puddles.Frame(this, Mathf.Max(0f, delta), Draw.PuddleShader);
+                Puddles.Frame(this, Mathf.Max(0f, delta), Draw.PuddleShader, wrapped || started || delta < 0f);
                 return;
             }
             if (_live != null) { var b = _live; _live = null; GooState.Read(this, b, null); }
@@ -883,13 +898,14 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 // Stop puts Timeline's cursor on the keys at 0: without this they would not count as new when it plays
                 foreach (var e in Emitters)
                 {
-                    e.Squirt.NewLoop(); e.Burst.NewLoop(); e.FadeBurst.NewLoop(); e.Between.NewLoop(); e.Clear.NewLoop(); e.Foam.NewLoop();
+                    e.Squirt.NewLoop(); e.Burst.NewLoop(); e.FadeBurst.NewLoop(); e.JuiceLoop(); e.Between.NewLoop(); e.Clear.NewLoop(); e.Foam.NewLoop();
                 }
                 ClearAll.NewLoop();
             }
             if (wrapped)
             {
                 _acc = 0f;
+                Pairs.Rest();
                 // recording the blend's tail: the goo goes on as if the loop had not ended
                 if (Rec.KeepsGoo && delta >= 0f) { }
                 else if (delta < 0f || ClearsAllAtLoop()) { Rain.Clear(); Foam.Clear(); Strands.Clear(ProtectPaint); Pools.Clear(ProtectPaint); foreach (var e in Emitters) e.Reset(); }
@@ -914,7 +930,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             foreach (var e in Emitters) if (e.Clear.Fires(playing)) DoClear(e);
             foreach (var e in Emitters) e.Triggers(playing);
 
-            bool still = Frozen || Loading || delta <= 0f;
+            bool still = _still = Frozen || Loading || delta <= 0f;
             Puddles.Sync(Emitters);
             if (Emitters.Count == 0 && Strands.Alive == 0 && Pools.Alive == 0) { Draw.Clear(); SplatCount = 0; Rain.Clear(); Foam.Clear(); Trails.Hide(); BubbleDraw.Hide(); foreach (var m in _meshes) m.Hide(); Rec.Take(this); return; }
 
@@ -952,7 +968,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 StrandSolver.Phase = 16; Pairs.Step(this);
                 Strands.StepOnce();
                 // 0.10.0: what fell into a puddle, then where rain landed
-                Puddles.Catch(Strands, Emitters, StrandSolver.Step);
+                Puddles.Catch(this, Strands, Emitters, StrandSolver.Step);
                 RainLanded();
                 pt = Prof.Now;
                 // 0.11.0: rain's own drops
@@ -969,11 +985,13 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             StepsLast = done;
             if (wanted > 0) Speed += (Mathf.Min(1f, (float)done / wanted) - Speed) * 0.1f;
             Strands.Lengths();
+            Pairs.Pose(Strands, 0f, still);
             SweepHeld();
             MsStep = (float)_sw.Elapsed.TotalMilliseconds - MsBake;
             pt = Prof.Lap(Prof.After, pt);
 
-            Puddles.Frame(this, done * StrandSolver.Step, Draw.PuddleShader);
+            Puddles.Frame(this, done * StrandSolver.Step, Draw.PuddleShader, wrapped || started);
+            pt = Prof.Lap(Prof.Puddles, pt);
             Present();
             Prof.Lap(Prof.Present, pt);
             MsDraw = (float)_sw.Elapsed.TotalMilliseconds - MsBake - MsStep + MsLate;
@@ -1067,9 +1085,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             for (int i = 0; i < Emitters.Count; i++) if (_mat[i] != null) own = true;
             _anyMat = own;
             _late = false;
-            var ms = Strands.Skin.Meshes;
             for (int i = 0; i < Emitters.Count && !_late; i++) _late = Emitters[i].Src.Tied || Emitters[i].Second.Tied;
-            for (int i = 0; i < ms.Count && !_late; i++) _late = ms[i].Skinned && ms[i].Users > 0 && ms[i].Alive;
+            if (!_late) _late = Strands.Skin.AnyOnBones();
             if (_late)
             {
                 // last in line, so after whatever else moves bones there
@@ -1167,6 +1184,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 if (len < 1e-5f || len > 2f) continue;
                 // juice: as wide as it was made, however far apart its blobs are; it vanishes by turning see-through
                 bool keep = N[ia].Keep && N[ib].Keep;
+                // told to the shader by a white no other goo has
+                bool flying = keep && N[ia].Flies && Shines(N[ia].Em);
                 float there = 1f;
                 if (N[ia].Dissolves || N[ib].Dissolves)
                 {
@@ -1227,7 +1246,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 Vector3 dir = d / len;
                 // thin threads: longer splats, fewer of them
                 float rm = 0.5f * (thin + Mathf.Min(ra, rb));
-                float st = skin ? 1f : Mathf.Clamp(0.0075f / Mathf.Max(0.0006f, rm), 1f, keep ? 2f : 3f);
+                float st = skin ? 1f : Mathf.Clamp(0.0075f / Mathf.Max(0.0006f, rm), 1f, flying ? 3.5f : keep ? 2f : 3f);
                 float close = 0.65f;
                 if (skin)
                 {
@@ -1245,32 +1264,42 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                     float dist = Vector3.Dot(p1 - eye, look);
                     if (dist > 0.05f) n = Mathf.Min(n, Mathf.Max(1, Mathf.CeilToInt(len / Mathf.Max(0.4f * rm, pxWorld * dist))));
                 }
+                // the curve through the four blobs, its parts worked out once
+                Vector3 c0 = 2f * p1, c1 = p2 - p0, c2 = 2f * p0 - 5f * p1 + 4f * p2 - p3, c3 = 3f * p1 - p0 - 3f * p2 + p3;
+                float whiteLow = Mathf.Min(wa, wb) * 0.8f, heavy = 0.9375f * (skin ? 1.15f / close : 1f);
+                int src = own ? -1 : N[ia].Em;
+                s.hole = gone;
+                s.layer = 0f;
+                if (skin) { s.nrm = nrm; s.flat = 0.6f * lay; }
+                else if (st > 1.05f) { s.nrm = dir; s.flat = -st; }
+                else { s.nrm = Vector3.zero; s.flat = 0f; }
                 for (int k = 0; k < n; k++)
                 {
                     float t = (k + 0.5f) / n, t2 = t * t, t3 = t2 * t;
-                    Vector3 q = 0.5f * (2f * p1 + (p2 - p0) * t + (2f * p0 - 5f * p1 + 4f * p2 - p3) * t2 + (3f * p1 - p0 - 3f * p2 + p3) * t3);
+                    s.pos.x = 0.5f * (c0.x + c1.x * t + c2.x * t2 + c3.x * t3);
+                    s.pos.y = 0.5f * (c0.y + c1.y * t + c2.y * t2 + c3.y * t3);
+                    s.pos.z = 0.5f * (c0.z + c1.z * t + c2.z * t2 + c3.z * t3);
                     // thick near the blobs, thin between
                     float m = 4f * t * (1f - t);
-                    float r = Mathf.Lerp(Mathf.Lerp(ra, rb, t), thin, m);
+                    float r = ra + (rb - ra) * t; r += (thin - r) * m;
                     if (keep)
                     {
                         // 0.14.0: necks and bellies flow into each other, and a long splat lies along the bend
                         r = 0.5f * (2f * ra + (rb - r_) * t + (2f * r_ - 5f * ra + 4f * rb - r3) * t2 + (3f * ra - r_ - 3f * rb + r3) * t3);
                         r = Mathf.Clamp(r, 0.85f * Mathf.Min(ra, rb), 1.15f * Mathf.Max(ra, rb));
-                        Vector3 way = (p2 - p0) + (2f * p0 - 5f * p1 + 4f * p2 - p3) * (2f * t) + (3f * p1 - p0 - 3f * p2 + p3) * (3f * t2);
-                        float tm = way.magnitude;
-                        dir = tm > 1e-7f ? way / tm : dir;
+                        if (!skin && st > 1.05f)
+                        {
+                            Vector3 way = c1 + c2 * (2f * t) + c3 * (3f * t2);
+                            float tm = way.magnitude;
+                            if (tm > 1e-7f) dir = way / tm;
+                            s.nrm = dir;
+                        }
                     }
-                    s.pos = q;
                     s.radius = r * 1.55f;
-                    s.white = keep ? 0.87f * Mathf.Lerp(wa, wb, t) : Mathf.Lerp(Mathf.Lerp(wa, wb, t), Mathf.Min(wa, wb) * 0.8f, m);
-                    s.weight = len / n / (s.radius * st) * 0.9375f * (skin ? 1.15f / close : 1f);
-                    s.hole = gone;
-                    s.layer = 0f;
-                    if (skin) { s.nrm = nrm; s.flat = 0.6f * lay; }
-                    else if (st > 1.05f) { s.nrm = dir; s.flat = -st; }
-                    else { s.nrm = Vector3.zero; s.flat = 0f; }
-                    o.Add(own ? -1 : N[ia].Em, ref s);
+                    float wh = wa + (wb - wa) * t;
+                    s.white = flying ? 4f : keep ? 0.87f * wh : wh + (whiteLow - wh) * m;
+                    s.weight = len / n / (s.radius * st) * heavy;
+                    o.Add(src, ref s);
                 }
             }
         }
@@ -1473,13 +1502,14 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             _cull = _cam != null && ScreenOnly;
             if (_cull)
             {
-                var pl = GeometryUtility.CalculateFrustumPlanes(_cam);
+                GeometryUtility.CalculateFrustumPlanes(_cam, _planes);
+                var pl = _planes;
                 // a margin, so that what comes into view is there already
-                for (int k = 0; k < 6; k++) { _view[k] = pl[k]; _view[k].distance += 0.05f; }
+                for (int k = 0; k < 6; k++) { Vector3 vn = pl[k].normal; _view[k] = new Vector4(vn.x, vn.y, vn.z, pl[k].distance + 0.05f); }
             }
             Quivers();
             _parts = 0;
-            ParallelFor.Run(lc, _strings ?? (_strings = LinkSplats), 400);
+            ParallelFor.Run(lc, _strings ?? (_strings = LinkSplats), 48);
             TakeParts();
             _hasOwn = false;
             DrawFilms(eye, look, pxWorld);
@@ -1505,7 +1535,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             }
             // the blobs themselves: loose drops, heads and ends, worked out by several threads
             _parts = 0;
-            ParallelFor.Run(nc, _blobs ?? (_blobs = NodeSplats), 400);
+            ParallelFor.Run(nc, _blobs ?? (_blobs = NodeSplats), 128);
             TakeParts();
             // heaps
             for (int i = 0; i < Pools.Count; i++)
@@ -1653,6 +1683,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
 
         /// <summary>The radius a blob is drawn with.</summary>
         internal static float Drawn(ref Node n) => n.Rd > 0f ? n.Rd : n.R;
+
+        private bool Shines(int em) => em >= 0 && em < Emitters.Count && Emitters[em].Look.Shine > 0f && _mat[em] == null;
 
         private static float White(ref Node n, float r0)
         {

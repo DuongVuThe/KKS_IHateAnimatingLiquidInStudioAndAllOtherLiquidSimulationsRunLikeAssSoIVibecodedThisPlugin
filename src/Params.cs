@@ -46,6 +46,10 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         BbFill, BbRim, BbGlint, BbContour,
         // bubbles drawn as the goo is (0.15.0)
         BbGoo,
+        // a fade burst flies on, breaks up, and no two are alike (0.17.0)
+        FbFly, FbBreak, FbVaried,
+        // a puddle with depth, and what splashes out of it (0.18.0)
+        PudDepth, PudBottom, PudFoam, PudSplash, PudSplashV, PudSplashSize,
         Count
     }
 
@@ -174,16 +178,19 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             D(Pm.FadeThrough, fb, "Pass through surfaces", 1f, 0, 1, "On: it lands on nothing and flies through bodies, items and the floor", true);
 
             // 0.13.0
-            D(Pm.FbKeep, fb, "Keeps its shape", 1, 0, 1, "On: crooked strands that shoot out, slow down and hang in the air as they are until they fade (juice). Off: the same goo as BURST, which tears into strings and beads and falls", true);
+            D(Pm.FbKeep, fb, "Keeps its shape", 1, 0, 1, "On: strands that shoot out, let go and fly on as they are, breaking up, until they have faded (juice). Off: the same goo as BURST, which tears into strings and beads and falls", true);
             D(Pm.FbStrands, fb, "Strands", 7, 0, 30, "Crooked strands per burst");
             D(Pm.FbReach, fb, "Reach", 0.12f, 0.01f, 0.6f, "How far they shoot out, m");
-            D(Pm.FbThick, fb, "Strand thickness", 0.0045f, 0.0005f, 0.02f, "Radius of a strand, m, where it neither swells nor thins; its tip is a fatter drop");
+            D(Pm.FbThick, fb, "Strand thickness", 0.0045f, 0.0005f, 0.02f, "Radius of a strand, m, where it is thickest, near its tip; its root is fine");
             D(Pm.FbVary, fb, "Uneven width", 0.7f, 0, 1, "How much a strand swells into bellies and thins into necks along its way, and how different the strands are; 0 = the same all along");
             D(Pm.FbCrook, fb, "Crooked", 0.5f, 0, 1.5f, "How bent the strands are; 0 = straight");
             D(Pm.FbMiddle, fb, "Open middle", 0.5f, 0, 0.95f, "Share of the Spread angle round the axis that stays empty: what goes in is there");
             D(Pm.FbOut, fb, "Shoots out in", 0.15f, 0.02f, 1, "Seconds until the strands are nearly as far as they go");
-            D(Pm.FbFall, fb, "Falls", 0.05f, 0, 1, "How much gravity pulls on them; 0 = they hang in the air");
+            D(Pm.FbFall, fb, "Falls", 0.05f, 0, 1, "How much they are pulled down: 1 = 1.5 m/s2, whatever Gravity is; 0 = not at all");
             D(Pm.FbDrops, fb, "Round drops", 6, 0, 40, "Drops that fly on past the strands");
+            D(Pm.FbFly, fb, "Keeps flying", 0.6f, 0, 3, "How fast they go on once they are out, m/s: they let go of the source and fly on by themselves, slowing gently, while they fade. 0 = they stop where they are");
+            D(Pm.FbBreak, fb, "Breaks up", 0.6f, 0, 1, "Strands tear into dashes and drops, from the root outwards. 0 = they stay in one piece, 1 = into many short ones, early");
+            D(Pm.FbVaried, fb, "Different each time", 0.7f, 0, 1, "How different one burst is from the next: how many strands and drops, how big, how it leans, and which strands are long");
             const string ju = "Juice";
             D(Pm.Quiver, ju, "Quiver", 0, 0, 4, "How far drawn juice and a burst that keeps its shape waver to the side, mm; 0 = still");
             D(Pm.QuiverRate, ju, "Quiver speed", 2, 0.2f, 8, "Wavers a second (fitted to Timeline's length, so that a loop has no jump)");
@@ -239,7 +246,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             D(Pm.PudEdge, pd, "Soft edge", 0.02f, 0, 0.5f, "How wide its edge fades, m");
             D(Pm.PudDetail, pd, "Detail", 128, 32, 256, "Cells along the longer side: finer ripples, slower");
             D(Pm.Refraction, pd, "Refraction", 0.6f, 0, 2, "How much what is under it is bent by the waves");
-            D(Pm.WaveSpeed, wv, "Wave speed", 0.35f, 0.05f, 2, "How fast ripples run, m/s");
+            D(Pm.WaveSpeed, wv, "Wave speed", 0.35f, 0.05f, 2, "How fast ripples run, m/s. With Depth above 0 the depth decides that, and this is how much faster or slower than real: 0.35 = as real water");
             D(Pm.RippleFade, wv, "Ripple fade", 1.5f, 0, 10, "How fast ripples die down, per second");
             D(Pm.RippleStrength, wv, "Ripple strength", 1f, 0, 5, "How strongly bodies and drops stir it");
             D(Pm.RippleHeight, wv, "Ripple height", 1f, 0, 5, "How high waves are drawn, times their real height");
@@ -288,6 +295,14 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             D(Pm.PudReflect, pd, "Reflection", 1, 0, 2, "How much it mirrors the sky where it is seen from the side");
             D(Pm.PudSpec, pd, "Highlights", 1, 0, 3, "How bright the light's highlight on the water is");
 
+            // 0.18.0
+            D(Pm.PudDepth, pd, "Depth", 0.1f, 0, 1, "How deep it is, m. Deeper water makes faster, higher waves that last longer, and its colour gets stronger towards the deep middle. 0 = a flat film, as puddles were before");
+            D(Pm.PudBottom, pd, "See the real bottom", 0, 0, 1, "On: a bath. What is in the water fades the deeper it is. Off: a puddle on a flat floor, whose depth is only painted", true);
+            D(Pm.PudFoam, wv, "Foam", 0.3f, 0, 1, "White foam on high, steep waves (only with Depth above 0)");
+            D(Pm.PudSplash, wv, "Splash amount", 1f, 0, 5, "How much water a hard hit throws up; 0 = none. Hits come from the bodies and items on its Surfaces page, and from goo and rain that fall in fast");
+            D(Pm.PudSplashV, wv, "Splash from speed", 0.4f, 0.05f, 5, "A body must hit the water this fast, m/s, before it splashes. Faster hits throw more, higher");
+            D(Pm.PudSplashSize, wv, "Splash drop size", 1.6f, 0.3f, 6, "Radius of a splashed drop, mm; some are smaller, a few bigger");
+
             // counts: whole ones, and no more than a frame can bear
             Limit(1, 500, Pm.Pulses);
             Limit(1, 60, Pm.BurstFingers);
@@ -295,6 +310,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             Limit(40, 5000, Pm.PoolLimit);
             Limit(0, 200, Pm.FbStrands);
             Limit(0, 1000, Pm.FbDrops);
+            Limit(0, 30, Pm.FbFly);
+            Limit(0, 1, Pm.FbBreak, Pm.FbVaried);
             Limit(1, BubbleSet.Most, Pm.BbCount);
             Limit(0, 2000, Pm.BbSteady);
             Limit(0.0002f, 0.5f, Pm.BbSize);
@@ -304,6 +321,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             Limit(0, 20000, Pm.RainRate);
             Limit(0, 20, Pm.RainDensity);
             Limit(32, 256, Pm.PudDetail);
+            Limit(0, 20, Pm.PudDepth);
+            Limit(0, 20, Pm.PudSplash);
             Limit(0.2f, 6, Pm.MeshDetail);
             // angles of a cone
             Limit(0, 180, Pm.BurstSpread, Pm.Spread);

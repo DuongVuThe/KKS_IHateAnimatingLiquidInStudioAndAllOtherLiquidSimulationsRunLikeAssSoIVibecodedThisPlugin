@@ -52,7 +52,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             var q = t.rotation;
             Dir = (q * (Quaternion.Euler(Pitch, Yaw, 0f) * l)).normalized;
             Up = q * (Axis == 2 || Axis == 3 ? Vector3.forward : Vector3.up);
-            if (Time.realtimeSinceStartup > _tieLook) { _tieLook = Time.realtimeSinceStartup + 1f; _tie = TiedTo.Of(t); }
+            if (Time.realtimeSinceStartup > _tieLook || !ReferenceEquals(t.parent, _parent)) { _parent = t.parent; _tieLook = Time.realtimeSinceStartup + 1f; _tie = TiedTo.Of(t); _onBody = t.GetComponentInParent<ChaControl>() != null; }
             Vector3 pos = t.position + q * Offset;
             if (_tie.Is)
             {
@@ -60,6 +60,10 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 // a constraint that was just made, or is being eased in
                 if (d.sqrMagnitude < 0.15f * 0.15f) pos += d;
             }
+            // 0.16.0: what moved it at the end of the last frame (Squish, Jiggle) will move it again
+            _raw = pos;
+            if (_offFrame == Time.frameCount - 1) pos += _off;
+            _rawFrame = Time.frameCount;
             Vector3 raw = _hasLast && dt > 1e-5f && (pos - _last).sqrMagnitude < 0.25f * 0.25f ? Vector3.ClampMagnitude((pos - _last) / dt, 6f) : Vector3.zero;
             // over a moment, so a shake is not a speed
             Vel = _hasLast ? Vector3.Lerp(Vel, raw, 1f - Mathf.Exp(-dt / 0.05f)) : Vector3.zero;
@@ -73,16 +77,23 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
 
         private TiedTo.Tie _tie;
         private float _tieLook;
-        public bool Tied => _tie.Is;
+        /// <summary>It goes with a bone (tied by a constraint, or hung on a character), so it may be moved late.</summary>
+        public bool Tied => _tie.Is || _onBody;
+        private bool _onBody;
+        private Transform _parent;       // hung on something else: looked at at once
+        private Vector3 _raw, _off;
+        private int _rawFrame = -10, _offFrame = -10;
 
         /// <summary>The bone it is tied to was moved after this frame's goo was worked out: the source goes along.</summary>
         public void Late()
         {
-            if (!Ok || !_tie.Is) return;
+            if (!Ok || !Tied) return;
             var t = RootOf(Lookup(Key));
             if (t == null) return;
-            Vector3 d = _tie.Behind;
-            if (d.sqrMagnitude < 0.15f * 0.15f) Pos = t.position + t.rotation * Offset + d;
+            Vector3 d = _tie.Is ? _tie.Behind : Vector3.zero;
+            if (d.sqrMagnitude >= 0.15f * 0.15f) { if (!_onBody) return; d = Vector3.zero; }
+            Pos = t.position + t.rotation * Offset + d;
+            if (_rawFrame == Time.frameCount) { _off = Pos - _raw; _offFrame = Time.frameCount; }
         }
 
         public void Set(ObjectCtrlInfo oci)
@@ -91,7 +102,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             Forget();
         }
 
-        public void Forget() { _hasLast = false; Ok = false; _tieLook = 0f; _tie = new TiedTo.Tie(); }
+        public void Forget() { _hasLast = false; Ok = false; _tieLook = 0f; _tie = new TiedTo.Tie(); _onBody = false; _offFrame = -10; }
 
         public void CopyTo(Place to)
         {

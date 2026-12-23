@@ -14,24 +14,34 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
     ///
     /// Below the threshold the range runs inline - waking three threads to process two hundred
     /// particles costs more than simply doing it.
+    ///
+    /// 0.18.0: a frame has some twenty of these loops, a few microseconds apart. A worker that is done looks out
+    /// for the next one for a moment before it goes to sleep, so most of them start without waking anybody.
     /// </summary>
     internal static class ParallelFor
     {
         private const int Threshold = 384;
+        /// <summary>How long a worker looks out for more before it sleeps: some 30 to 60 microseconds.</summary>
+        private const int Awake = 150;
 
         private static Thread[] _threads;
-        private static ManualResetEvent[] _start;
-        private static ManualResetEvent[] _done;
+        private static AutoResetEvent[] _start;
+        private static int[] _asleep;
         private static Action<int, int> _body;
         private static int _count;
         private static int _workers;
+        private static volatile int _job;          // goes up by one with each loop
+        private static int _left;                  // workers not done with it yet
         private static volatile bool _shutdown;
+
+        /// <summary>For the tests: most workers (before the first loop runs).</summary>
+        internal static int Most = 4;
 
         private static int WorkerCount()
         {
             // Leave the main thread and the game's own threads room. Past four, the fluid is no
             // longer what the frame is waiting on.
-            return Math.Max(1, Math.Min(4, Environment.ProcessorCount - 2));
+            return Math.Max(1, Math.Min(Most, Environment.ProcessorCount - 2));
         }
 
         private static void Ensure()
@@ -40,14 +50,13 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
 
             _workers = WorkerCount();
             _threads = new Thread[_workers];
-            _start = new ManualResetEvent[_workers];
-            _done = new ManualResetEvent[_workers];
+            _start = new AutoResetEvent[_workers];
+            _asleep = new int[_workers];
 
             for (int w = 0; w < _workers; w++)
             {
                 int index = w;
-                _start[w] = new ManualResetEvent(false);
-                _done[w] = new ManualResetEvent(false);
+                _start[w] = new AutoResetEvent(false);
                 _threads[w] = new Thread(() => Loop(index))
                 {
                     IsBackground = true,        // must never keep the game alive on exit
@@ -59,11 +68,20 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
 
         private static void Loop(int index)
         {
+            int seen = 0;
             while (!_shutdown)
             {
-                _start[index].WaitOne();
-                _start[index].Reset();
+                for (int spin = 0; _job == seen && spin < Awake; spin++) Thread.SpinWait(20);
+                while (_job == seen && !_shutdown)
+                {
+                    // says it sleeps, then looks once more: either it sees the job, or the job's maker sees it asleep
+                    Interlocked.Exchange(ref _asleep[index], 1);
+                    if (_job == seen && !_shutdown) _start[index].WaitOne();
+                    Interlocked.Exchange(ref _asleep[index], 0);
+                }
                 if (_shutdown) return;
+                // one job at a time: the next is not made before all are done with this one
+                seen = _job;
 
                 try
                 {
@@ -78,7 +96,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 }
                 finally
                 {
-                    _done[index].Set();
+                    Interlocked.Decrement(ref _left);
                 }
             }
         }
@@ -110,20 +128,27 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
 
             _body = body;
             _count = count;
-
+            Interlocked.Exchange(ref _left, _workers);
+#pragma warning disable 420
+            Interlocked.Increment(ref _job);
+#pragma warning restore 420
             for (int w = 0; w < _workers; w++)
-            {
-                _done[w].Reset();
-                _start[w].Set();
-            }
+                if (Interlocked.CompareExchange(ref _asleep[w], 0, 0) == 1) _start[w].Set();
 
             // The caller takes the first slice rather than idling, so three spawned threads give
             // four slices of throughput.
-            Slice(0, out int from, out int to);
-            if (to > from) body(from, to);
-
-            for (int w = 0; w < _workers; w++) _done[w].WaitOne();
-            _body = null;
+            try
+            {
+                Slice(0, out int from, out int to);
+                if (to > from) body(from, to);
+            }
+            finally
+            {
+                // also when the caller's own part failed: nobody may still be at work when the next loop is made
+                for (int spin = 0; Interlocked.CompareExchange(ref _left, 0, 0) > 0 && !_shutdown; spin++)
+                    if (spin < 400) Thread.SpinWait(20); else Thread.Sleep(0);
+                _body = null;
+            }
         }
 
         public static void Shutdown()

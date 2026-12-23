@@ -52,6 +52,21 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         public bool Keep;
         public float Sag;                           // Keep, in the air: m/s2 it falls with
 
+        // 0.17.0, a FADE BURST that flies on: its speed is Shot (shooting out, which Brake stops) + Fly (which goes on)
+        public bool Flies;
+        public Vector3 Shot, Fly;
+        public float FadeFor;                       // seconds it takes to vanish, 0 = its source's Fade time
+        public bool Thin;                           // between two dashes: gets thinner as it vanishes
+
+        // 0.18.0: its radius as a ball, for the volume BallOf (a cube root is dear, and most blobs keep their volume)
+        public float BallOf, Ball;
+
+        // 0.19.0
+        public int Uid;                             // its own number, never used again
+        public int Stroke;                          // the brush stroke that painted it, 0 = none
+        public bool Posed;                          // in a two-point string without physics: PairSet puts it where it is
+        public bool Shaped;                         // Posed, and the string has come into its shape
+
         /// <summary>It vanishes by turning see-through, not by getting thinner.</summary>
         public bool Dissolves => Keep || FadeAt > 0f;
     }
@@ -161,7 +176,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             // each source has its own limit: at it, its own least missed or oldest blob makes room
             if (!Unlimited && !_reserve && Room(em) <= 0 && !Join(0.06f, em) && !DropOldest(em)) return -1;
             int i = Place();
-            N[i] = new Node { P = p, O = p, V = v, Vol = vol, Em = (sbyte)em, Life = life, St = Ns.Free, Seed = Rnd(), Surf = -1, Holder = -1, Fade = 1f, Mate = -1 };
+            N[i] = new Node { P = p, O = p, V = v, Vol = vol, Em = (sbyte)em, Life = life, St = Ns.Free, Seed = Rnd(), Surf = -1, Holder = -1, Fade = 1f, Mate = -1, Uid = ++_uid, Stroke = StrokeNow };
+            if (StrokeNow != 0) StrokeMade++;
             Alive++;
             if (em >= 0)
             {
@@ -170,6 +186,10 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             }
             return i;
         }
+
+        /// <summary>0.19.0: the brush stroke new blobs belong to, 0 = none, and how many any stroke made so far.</summary>
+        public int StrokeNow, StrokeMade;
+        private int _uid;
 
         /// <summary>A free place for a blob. May make N longer: no ref into N lives across it.</summary>
         private int Place()
@@ -205,7 +225,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             int i = Place();
             Vector3 p = foot + nrm * StreakLift;
             N[i] = new Node { P = p, O = p, Vol = vol, Em = (sbyte)em, Life = life, St = Ns.Stuck, Seed = Rnd(), Surf = surf, At = at, N = nrm, Nd = nrm, Lift = StreakLift,
-                              Holder = -1, Fade = 1f, Mate = -1, Streak = true, Width = width, R = width, Rd = width, Lay = 1f, Webbed = true, Paint = paint, StuckT = 1f };
+                              Holder = -1, Fade = 1f, Mate = -1, Streak = true, Width = width, R = width, Rd = width, Lay = 1f, Webbed = true, Paint = paint, StuckT = 1f, Uid = ++_uid, Stroke = StrokeNow };
+            if (StrokeNow != 0) StrokeMade++;
             Alive++;
             if (!paint && em >= 0)
             {
@@ -378,6 +399,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
 
         private bool _anyDead;
         private int _divide;
+        private int _uidBefore;                     // the number of the newest blob before this step
         private bool _reserve;                      // a thread is being divided: that may go a little over the limit
 
         public void KillLink(int i)
@@ -387,6 +409,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             LinksAlive--;
             _goneL.Add(i);
         }
+
+        public void DropDead() => DropDeadLinks();
 
         /// <summary>Links whose ends are gone. Before any node is reused.</summary>
         private void DropDeadLinks()
@@ -433,8 +457,10 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             N[m].FadeAt = N[i].FadeAt;
             N[m].Through = N[i].Through;
             N[m].Keep = N[i].Keep; N[m].Sag = N[i].Sag; N[m].Width = N[i].Width;
+            N[m].Flies = N[i].Flies; N[m].Shot = N[i].Shot; N[m].Fly = N[i].Fly; N[m].FadeFor = N[i].FadeFor; N[m].Thin = N[i].Thin;
             N[m].Rain = N[i].Rain;
             N[m].Paint = N[i].Paint;
+            N[m].Stroke = N[i].Stroke;
             N[m].Pair = N[i].Pair;
             N[m].Age = N[i].Age;
             N[m].Fade = N[i].Fade;
@@ -522,25 +548,22 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
 
         /// <summary>
         /// The mesh `surf` stands for was swapped for another (BubbleBody set a body up or let it go): each blob that
-        /// lay on it is tied to the new one where it is. Those with nothing near fall. Returns how many fell.
+        /// lay on it is tied to the new one at the same place of the body (0.16.0; where that cannot be told, where it is). Those with nothing near fall. Returns how many fell.
         /// </summary>
         public int Reanchor(int surf, float reach)
         {
-            Reanchored.Add(surf);
             int fell = 0;
             for (int i = 0; i < NCount; i++)
             {
                 if (N[i].St != Ns.Stuck || N[i].Surf != surf) continue;
                 GooHit hit;
+                if (Skin.Carry(surf, ref N[i].At)) continue;
                 if (Skin.ClosestOn(surf, N[i].P - Rise(ref N[i]), reach, N[i].N, out hit)) { N[i].At = hit.At; N[i].N = hit.Normal; }
                 else if (N[i].Streak || N[i].Pin || (N[i].Keep && N[i].FadeAt <= 0f)) KillNode(i);
                 else { Release(i); fell++; }
             }
             return fell;
         }
-
-        /// <summary>Meshes swapped for others since the two-point strings last looked: their ends are put onto the new ones.</summary>
-        public readonly HashSet<int> Reanchored = new HashSet<int>();
 
         /// <summary>A stuck blob lets go (a two-point string that passes through surfaces).</summary>
         public void Loosen(int i) => Release(i);
@@ -568,9 +591,10 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             const float dt = Step;
             _stepNo++;
             _divide = 48;
+            _uidBefore = _uid;
             long t = Prof.Now;
             Phase = 1; DropDeadLinks(); Recount(); t = Prof.Lap(1, t);
-            Phase = 2; Lengths(); t = Prof.Lap(2, t);
+            Phase = 2; Lengths(); if (Pose != null) Pose(dt); t = Prof.Lap(2, t);
             Phase = 3; Loads(); t = Prof.Lap(3, t);
             Phase = 4; Flow(dt); t = Prof.Lap(4, t);
             Phase = 5; for (int s = 0; s < Sub; s++) SubStep(dt / Sub); t = Prof.Lap(5, t);
@@ -588,24 +612,27 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         /// <summary>Half lengths and drawn radii.</summary>
         public void Lengths()
         {
-            for (int i = 0; i < NCount; i++) { N[i].Half = 0f; N[i].Deg = 0; N[i].Pull = 0f; }
+            for (int i = 0; i < NCount; i++) { ref Node n = ref N[i]; n.Half = 0f; n.Deg = 0; n.Pull = 0f; }
             for (int i = 0; i < LCount; i++)
             {
                 if (!L[i].Alive) continue;
-                float h = 0.5f * (N[L[i].A].P - N[L[i].B].P).magnitude;
-                N[L[i].A].Half += h; N[L[i].A].Deg++;
-                N[L[i].B].Half += h; N[L[i].B].Deg++;
+                ref Node a = ref N[L[i].A];
+                ref Node b = ref N[L[i].B];
+                float h = 0.5f * (a.P - b.P).magnitude;
+                a.Half += h; a.Deg++;
+                b.Half += h; b.Deg++;
             }
             Adjacency();
             for (int i = 0; i < NCount; i++)
             {
-                if (N[i].St == Ns.Dead) continue;
-                if (N[i].Streak) { N[i].R = N[i].Width * N[i].Fade; continue; }
-                if (N[i].Keep) { N[i].R = N[i].Width; continue; }
-                float v = Mathf.Max(1e-12f, N[i].Vol);
-                float rs = Mathf.Pow(v * 0.2387324f, 0.3333333f);          // as a ball
-                float len = Mathf.Max(1.3333f * rs, N[i].Half);
-                N[i].R = Mathf.Sqrt(v / (3.1415927f * len)) * (N[i].FadeAt > 0f ? 1f : N[i].Fade);
+                ref Node n = ref N[i];
+                if (n.St == Ns.Dead) continue;
+                if (n.Streak) { n.R = n.Width * n.Fade; continue; }
+                if (n.Keep) { n.R = n.Thin ? n.Width * (0.15f + 0.85f * Mathf.Clamp01(n.Fade)) : n.Width; continue; }
+                float v = Mathf.Max(1e-12f, n.Vol);
+                if (v != n.BallOf) { n.BallOf = v; n.Ball = Mathf.Pow(v * 0.2387324f, 0.3333333f); }
+                float len = Mathf.Max(1.3333f * n.Ball, n.Half);
+                n.R = Mathf.Sqrt(v / (3.1415927f * len)) * (n.FadeAt > 0f ? 1f : n.Fade);
             }
         }
 
@@ -653,7 +680,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             for (int i = 0; i < NCount; i++)
             {
                 _load[i] = 0f;
-                if (N[i].St != Ns.Free) continue;
+                // 0.18.0: one that hangs on nothing pulls on nothing: it is not sorted along
+                if (N[i].St != Ns.Free || AdjHead[i] < 0 || N[i].Posed) continue;
                 // a falling blob does not pull on anything
                 float fall = Mathf.Clamp01(1f - N[i].V.magnitude * 1.2f);
                 _load[i] = N[i].Vol * 1000f * fall;
@@ -680,9 +708,17 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             }
         }
 
+        /// <summary>How fast a burst that flies on slows down, per second.</summary>
+        private const float FlyDrag = 1.2f;
+
+        /// <summary>0.19.0: puts the strings without physics where they belong, each step before it moves the rest.</summary>
+        public System.Action<float> Pose;
+
+        private static bool Moves(ref Node n) => n.St == Ns.Free && !n.Posed;
+
         private void SubStep(float h)
         {
-            float held = 0f;
+            float held = 0f, ofBrake = -1f, ofStep = -1f, slow = 1f, slower = 1f;
             for (int i = 0; i < NCount; i++)
             {
                 ref Node n = ref N[i];
@@ -694,11 +730,24 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                     if (float.IsNaN(at.x)) { Release(i); }
                     else { n.V = (at - n.P) / Mathf.Max(h, 1e-5f); held = Mathf.Max(held, n.V.sqrMagnitude); n.P = at; n.O = at; continue; }
                 }
-                if (n.St != Ns.Free) continue;
+                if (n.St != Ns.Free || n.Posed) continue;
                 if (n.Keep)
                 {
                     // all of a strand's blobs slow down alike, so it grows like a drawing made bigger: its shape stays
                     n.O = n.P;
+                    if (n.Flies)
+                    {
+                        // it takes to flying as fast as the shooting out ends
+                        if (n.Brake != ofBrake || h != ofStep) { ofBrake = n.Brake; ofStep = h; slow = Mathf.Exp(-n.Brake * h); slower = Mathf.Exp(-FlyDrag * h); }
+                        n.Shot *= slow;
+                        n.Fly *= slower;
+                        n.Fly.y -= n.Sag * h;
+                        float out_ = n.Brake * n.Age;
+                        n.V = out_ > 9f ? n.Shot + n.Fly : n.Shot + n.Fly * (1f - Mathf.Exp(-out_));
+                        n.P += n.V * h;
+                        if (n.Ignore > 0f) n.Ignore -= h;
+                        continue;
+                    }
                     n.V *= Mathf.Exp(-n.Brake * h);
                     n.V.y -= n.Sag * h;
                     n.P += n.V * h;
@@ -721,7 +770,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             if (_act.Length < LCount) _act = new int[L.Length];
             int na = 0;
             for (int i = 0; i < LCount; i++)
-                if (L[i].Alive && !N[L[i].A].Keep && !N[L[i].B].Keep && (N[L[i].A].St == Ns.Free || N[L[i].B].St == Ns.Free)) _act[na++] = i;
+                if (L[i].Alive && !N[L[i].A].Keep && !N[L[i].B].Keep && (Moves(ref N[L[i].A]) || Moves(ref N[L[i].B]))) _act[na++] = i;
             const int Its = 6;
             for (int it = 0; it < Its; it++)
                 for (int j = 0; j < na; j++)
@@ -730,8 +779,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                     ref Link l = ref L[i];
                     ref Node a = ref N[l.A];
                     ref Node b = ref N[l.B];
-                    float wa = a.St == Ns.Free ? 1f / Mathf.Max(1e-9f, a.Vol) : 0f;
-                    float wb = b.St == Ns.Free ? 1f / Mathf.Max(1e-9f, b.Vol) : 0f;
+                    float wa = Moves(ref a) ? 1f / Mathf.Max(1e-9f, a.Vol) : 0f;
+                    float wb = Moves(ref b) ? 1f / Mathf.Max(1e-9f, b.Vol) : 0f;
                     float ws = wa + wb;
                     if (ws <= 0f) continue;
                     Vector3 d = b.P - a.P;
@@ -752,7 +801,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             for (int i = 0; i < NCount; i++)
             {
                 ref Node n = ref N[i];
-                if (n.St != Ns.Free || n.Draw > 0f || n.Keep) continue;
+                if (n.St != Ns.Free || n.Draw > 0f || n.Keep || n.Posed) continue;
                 Vector3 went = n.P - n.O;
                 float far = went.sqrMagnitude, most = Mathf.Max(quick, n.V.magnitude) * h;
                 if (far > most * most) n.P = n.O + went * (most / Mathf.Sqrt(far));
@@ -761,13 +810,13 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             // thick goo keeps neighbours together: a share of the speed difference goes each step
             float inv = 1f / h;
             for (int i = 0; i < NCount; i++)
-                if (N[i].St == Ns.Free && !N[i].Keep) N[i].V = (N[i].P - N[i].O) * inv;
+                if (N[i].St == Ns.Free && !N[i].Keep && !N[i].Posed) N[i].V = (N[i].P - N[i].O) * inv;
             for (int j = 0; j < na; j++)
             {
                 int i = _act[j];
                 ref Node a = ref N[L[i].A];
                 ref Node b = ref N[L[i].B];
-                if (a.St != Ns.Free || b.St != Ns.Free || a.Draw > 0f || b.Draw > 0f) continue;
+                if (!Moves(ref a) || !Moves(ref b) || a.Draw > 0f || b.Draw > 0f) continue;
                 Vector3 dv = (b.V - a.V) * 0.10f;
                 float tot = a.Vol + b.Vol;
                 a.V += dv * (b.Vol / tot);
@@ -781,7 +830,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             {
                 if (N[i].St != Ns.Free) continue;
                 ref Node n = ref N[i];
-                if (n.Ignore > 0f || n.Through) continue;
+                if (n.Ignore > 0f || n.Through || n.Posed) continue;
                 Vector3 move = n.P - n.O;
                 float len = move.magnitude;
                 float r = Mathf.Max(0.0012f, 0.55f * n.R);
@@ -825,7 +874,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         {
             for (int i = from; i < to; i++)
             {
-                if (N[i].St != Ns.Free || N[i].Ignore > 0f || N[i].Through) continue;
+                if (N[i].St != Ns.Free || N[i].Ignore > 0f || N[i].Through || N[i].Posed) continue;
                 Vector3 o = N[i].O, move = N[i].P - o;
                 float len = move.magnitude;
                 float r = Mathf.Max(0.0012f, 0.55f * N[i].R);
@@ -1096,6 +1145,9 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 if (l.Sheet) continue;
                 // a long link gets a blob of its own, so it can bend and bead
                 float most = Mathf.Max(0.012f, 3.2f * p[(int)Pm.Thickness]);
+                // a string without physics is a drawn curve, and its blobs cost next to nothing: enough of them to be round
+                // (while it still comes into its shape its steps are uneven, and dividing them would go on and on)
+                if (a.Shaped || b.Shaped) most = 0.007f;
                 if (len > most && a.St != Ns.Dead && b.St != Ns.Dead)
                 {
                     if (Room(a.Em) > 8) Split(i, len);
@@ -1173,9 +1225,13 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             }
             float rest = L[i].Rest * 0.5f;
             bool web = L[i].Web;
+            // in a string without physics the new links hold as the one before them did: they may have their turn in this same
+            // step, before Ties, and a thin string was cut there (0.19.2). With physics that cut stays: it is what ends a
+            // string that sags further and further, before it lies on the floor in a thousand blobs
+            float hold = N[ia].Posed || N[ib].Posed ? L[i].Hold : 0f;
             KillLink(i);
-            NewLink(ia, m, rest, web);
-            NewLink(m, ib, rest, web);
+            int la = NewLink(ia, m, rest, web), lb = NewLink(m, ib, rest, web);
+            if (hold > 0f) { if (la >= 0) L[la].Hold = hold; if (lb >= 0) L[lb].Hold = hold; }
         }
 
         // ------------------------------------------------------------------ strings with a set length
@@ -1265,6 +1321,13 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         {
             for (int k = 0; k < _ties.Count; k++) if (_ties[k].A == a && _ties[k].B == b) return true;
             return false;
+        }
+
+        /// <summary>0.19.0: the blobs of string k from its one end to its other, null while it has not all of them.</summary>
+        public List<int> PathOf(int k)
+        {
+            var t = _ties[k];
+            return t.A < NCount && t.B < NCount && TieEnd(t.A) && TieEnd(t.B) && Walk(t) ? _path : null;
         }
 
         public int TieCount => _ties.Count;
@@ -1461,7 +1524,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 Vector3 way = g * (speed * dt * every);
                 Vector3 to = n.P - Rise(ref n) + way, gone = n.P + way;
                 GooHit hit;
-                if (Skin.ClosestOn(n.Surf, to, 0.012f, n.N, out hit) || Skin.Closest(to, 0.014f, 0.014f, out hit, n.Em))
+                if (Skin.ClosestOn(n.Surf, to, 0.012f, n.N, out hit, way.magnitude + 1e-4f) || Skin.Closest(to, 0.014f, 0.014f, out hit, n.Em))
                 {
                     Vector3 was = n.P;
                     // where it lay: a streak may be left there
@@ -1663,7 +1726,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         private bool Piled(int i)
         {
             Vector3 foot = N[i].P - Rise(ref N[i]);
-            if (Pool != null && Pool.Alive > 0 && Pool.HeightAt(foot, N[i].N, out _, out _) > 0.007f) return true;
+            if (Pool != null && Pool.Alive > 0 && Pool.HeightAt(foot, N[i].N, out _, out _, 0.007f) > 0.007f) return true;
             float reach = 1.1f * Mathf.Max(N[i].R, 0.5f * ParamsOf(N[i].Em)[(int)Pm.Thickness]);
             int n = 0;
             for (int x = -1; x <= 1; x++)
@@ -1867,7 +1930,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 // a FADE BURST's goo: gone over its source's Fade time once it has flown its time
                 if (n.FadeAt > 0f && n.Age >= n.FadeAt)
                 {
-                    float rate = 1f / Mathf.Max(0.05f, p[(int)Pm.FadeTime]);
+                    float rate = 1f / Mathf.Max(0.05f, n.FadeFor > 0f ? n.FadeFor : p[(int)Pm.FadeTime]);
                     if (n.Out < rate) n.Out = rate;
                 }
                 if (n.Out > 0f)
@@ -1881,8 +1944,9 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                     if (n.Fade <= 0f) { KillNode(i); continue; }
                 }
                 if (n.P.y < -20f || float.IsNaN(n.P.x)) { KillNode(i); continue; }
-                // a loose droplet far from everything, long in the air
-                if (n.St == Ns.Free && n.Deg == 0 && n.Age > 6f) { KillNode(i); continue; }
+                // a loose droplet far from everything, long in the air. A blob that an old two-point string was
+                // divided into in this step is as old as the string, and its links are not counted yet: that is no droplet (0.19.2)
+                if (n.St == Ns.Free && n.Deg == 0 && n.Age > 6f && (n.Pair == 0 || n.Uid <= _uidBefore)) { KillNode(i); continue; }
                 if (n.Streak || n.Keep) continue;
 
                 float bub = p[(int)Pm.Bubbles];

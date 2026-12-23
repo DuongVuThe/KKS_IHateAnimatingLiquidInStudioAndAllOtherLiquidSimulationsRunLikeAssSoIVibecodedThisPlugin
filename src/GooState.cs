@@ -13,6 +13,10 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         private const int PairMark = 0x50415231;     // "PAR1": two-point strings after the streaks (0.8.0; older versions stop before it)
         private const int FadeMark = 0x31424446;     // "FDB1": FADE BURST blobs after the pairs (0.9.0)
         private const int JuiceMark = 0x3143554A;    // "JUC1": blobs that keep their shape, after the rain (0.13.0); in scenes and recorded frames, when there are any
+        private const int FlyMark = 0x31594C46;      // "FLY1": bursts on their way, after the rest places (0.17.0), when there are any
+        private const int StillMark = 0x314C5453;    // "STL1": two-point strings without physics, last in a state (0.19.0), when there are any
+        private const int RestMark = 0x31545352;     // "RST1": where lying goo is on the meshes as they were made, last in a state (0.16.0)
+        private const int EraMark = 0x31415245;      // "ERA1": in a recorded frame, last: which of the recording's mesh lists it goes by (0.16.0)
         private const int RainMark = 0x314E4152;     // "RAN1": rain drops and splash droplets after the fade burst blobs (0.10.0)
         private const int RainFrameMark = 0x31525452; // "RTR1": in a recorded frame, after its films: rain blobs and how fast they fall (0.10.1, for trails)
         private const int PairMark2 = 0x50415232;    // "PAR2": the same, with Through and each string's end places (0.8.1)
@@ -33,6 +37,191 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             var m = sys.Strands.Skin.Meshes[mesh];
             if (version < 2) return same && m.FromOld(tri, bary, out a);
             return same || !m.Skinned;
+        }
+
+        // ---- 0.16.0: goo saved on another mesh of the same body (BubbleBody makes hers finer, a second after a scene is
+        // loaded, and not always alike): put where it was on the body
+
+        private struct Astray { public int K, I, Mesh; public Vector3 P, N; public GooPair Pair; public int Side, S; }
+        private static readonly List<Astray> _nodesOff = new List<Astray>(), _piecesOff = new List<Astray>(), _pairsOff = new List<Astray>();
+        private static readonly Dictionary<int, KeyValuePair<Vector3, Vector3>> _nodeRest = new Dictionary<int, KeyValuePair<Vector3, Vector3>>(), _pieceRest = new Dictionary<int, KeyValuePair<Vector3, Vector3>>(), _pairRest = new Dictionary<int, KeyValuePair<Vector3, Vector3>>();
+
+        private static int PairKey(int pair, int side, int s) => (pair * 2 + side) * (GooPair.Most + 1) + s + 1;
+
+        /// <summary>Goo on an unfitting mesh that is still the same surface of the same character.</summary>
+        private static bool Other(GooSystem sys, int version, int mesh) => version >= 2 && mesh >= 0 && sys.Strands.Skin.Meshes[mesh].Skinned && sys.Strands.Skin.Meshes[mesh].Ready;
+
+        private static bool Find(GooSystem sys, Astray a, Dictionary<int, KeyValuePair<Vector3, Vector3>> rest, int key, out Anchor at)
+        {
+            var m = sys.Strands.Skin.Meshes[a.Mesh];
+            KeyValuePair<Vector3, Vector3> r;
+            if (rest.TryGetValue(key, out r) && m.RestReady() && m.AtRest(r.Key, r.Value, out at)) return true;
+            // saved by an older version: the nearest skin to where it was
+            GooHit h;
+            bool ok = sys.Strands.Skin.ClosestOn(a.Mesh, a.P, 0.03f, a.N, out h);
+            at = h.At;
+            return ok;
+        }
+
+        private static void PutAstray(GooSystem sys)
+        {
+            var S = sys.Strands;
+            foreach (var a in _nodesOff)
+            {
+                ref Node n = ref S.N[a.K];
+                if (n.St != Ns.Stuck) continue;
+                var b = a;
+                b.P = a.P - StrandSolver.Rise(ref n);
+                Anchor at;
+                if (Find(sys, b, _nodeRest, a.I, out at)) { n.At = at; continue; }
+                if (n.Streak || (n.Keep && n.Paint)) { S.KillNode(a.K); continue; }
+                // nothing there any more: it falls and finds the nearest skin again
+                n.St = Ns.Free; n.Surf = -1; n.Ignore = 0f; n.V = Vector3.zero;
+            }
+            foreach (var a in _piecesOff)
+            {
+                Anchor at;
+                if (Find(sys, a, _pieceRest, a.I, out at)) sys.Pools.A[a.K].At = at; else sys.Pools.Kill(a.K);
+            }
+            foreach (var a in _pairsOff)
+            {
+                Anchor at;
+                bool ok = Find(sys, a, _pairRest, a.I, out at);
+                if (a.S < 0) { if (ok) a.Pair.End[a.Side].At = at; else a.Pair.End[a.Side].Surf = -1; }
+                else if (ok) a.Pair.Fix[a.Side, a.S].At = at;
+                else a.Pair.Fixed[a.Side, a.S] = false;
+            }
+            ForgetAstray();
+        }
+
+        private static void ForgetAstray()
+        {
+            _nodesOff.Clear(); _piecesOff.Clear(); _pairsOff.Clear();
+            _nodeRest.Clear(); _pieceRest.Clear(); _pairRest.Clear();
+        }
+
+        private static bool RestOf(GooSystem sys, int surf, ref Anchor at, out Vector3 p, out Vector3 n)
+        {
+            p = n = Vector3.zero;
+            var ms = sys.Strands.Skin.Meshes;
+            return surf >= 0 && surf < ms.Count && ms[surf].Skinned && SkinMesh.RestPlace(ms[surf].Rest, ref at, out p, out n);
+        }
+
+        private static void Rests(BinaryWriter w, GooSystem sys, Dictionary<int, int> map, Dictionary<int, int> pieces)
+        {
+            var S = sys.Strands;
+            Vector3 p, n;
+            w.Write(RestMark);
+            for (int pass = 0; pass < 2; pass++)
+            {
+                int c = 0;
+                for (int i = 0; i < S.NCount; i++)
+                {
+                    if (S.N[i].St != Ns.Stuck || !RestOf(sys, S.N[i].Surf, ref S.N[i].At, out p, out n)) continue;
+                    if (pass == 0) c++; else { w.Write(map[i]); V3(w, p); V3(w, n); }
+                }
+                if (pass == 0) w.Write(c);
+            }
+            for (int pass = 0; pass < 2; pass++)
+            {
+                int c = 0;
+                for (int i = 0; i < sys.Pools.Count; i++)
+                {
+                    if (!sys.Pools.A[i].Alive || !RestOf(sys, sys.Pools.A[i].Surf, ref sys.Pools.A[i].At, out p, out n)) continue;
+                    if (pass == 0) c++; else { w.Write(pieces[i]); V3(w, p); V3(w, n); }
+                }
+                if (pass == 0) w.Write(c);
+            }
+            for (int pass = 0; pass < 2; pass++)
+            {
+                int c = 0;
+                for (int q = 0; q < sys.Pairs.List.Count; q++)
+                    for (int side = 0; side < 2; side++)
+                        for (int s = -1; s < GooPair.Most; s++)
+                        {
+                            var g = sys.Pairs.List[q];
+                            if (s >= 0 && !g.Fixed[side, s]) continue;
+                            var h = s < 0 ? g.End[side] : g.Fix[side, s];
+                            if (!RestOf(sys, h.Surf, ref h.At, out p, out n)) continue;
+                            if (pass == 0) c++; else { w.Write(PairKey(q, side, s)); V3(w, p); V3(w, n); }
+                        }
+                if (pass == 0) w.Write(c);
+            }
+        }
+
+        private static void Flying(BinaryWriter w, StrandSolver S, Dictionary<int, int> map)
+        {
+            int c = 0;
+            for (int i = 0; i < S.NCount; i++) if (S.N[i].St != Ns.Dead && S.N[i].Flies) c++;
+            if (c == 0) return;
+            w.Write(FlyMark);
+            w.Write(c);
+            for (int i = 0; i < S.NCount; i++)
+                if (S.N[i].St != Ns.Dead && S.N[i].Flies) { w.Write(map[i]); V3(w, S.N[i].Shot); V3(w, S.N[i].Fly); w.Write(S.N[i].FadeFor); w.Write(S.N[i].Thin); }
+        }
+
+        private static void Flying(BinaryReader r, GooSystem sys, int[] idx, int nc)
+        {
+            var S = sys.Strands;
+            int c = r.ReadInt32();
+            for (int i = 0; i < c; i++)
+            {
+                int a = r.ReadInt32();
+                Vector3 shot = V3(r), fly = V3(r);
+                float time = r.ReadSingle();
+                bool thin = r.ReadBoolean();
+                if (a < 0 || a >= nc || idx[a] < 0) continue;
+                ref Node n = ref S.N[idx[a]];
+                n.Flies = true; n.Shot = shot; n.Fly = fly; n.FadeFor = time; n.Thin = thin;
+                if (n.St == Ns.Held && n.Em >= 0 && n.Em < sys.Emitters.Count) sys.Emitters[n.Em].LetRootGo(idx[a]);
+            }
+        }
+
+        /// <summary>What comes last, when there is any of it.</summary>
+        private static void After(BinaryReader r, GooSystem sys, int[] idx, int nc)
+        {
+            while (r.BaseStream.Length - r.BaseStream.Position >= 8)
+            {
+                int mark = r.ReadInt32();
+                if (mark == FlyMark) Flying(r, sys, idx, nc);
+                else if (mark == StillMark) Stills(r, sys);
+                else return;
+            }
+        }
+
+        /// <summary>0.19.0: the two-point strings that keep their shape, by their place in the list.</summary>
+        private static void Stills(BinaryWriter w, GooSystem sys)
+        {
+            var list = sys.Pairs.List;
+            int c = 0;
+            foreach (var p in list) if (p.Still || p.Bend != 0.1f || p.Swing != 0f) c++;
+            if (c == 0) return;
+            w.Write(StillMark);
+            w.Write(c);
+            foreach (var p in list) if (p.Still || p.Bend != 0.1f || p.Swing != 0f) { w.Write(p.Id); w.Write(p.Still); w.Write(p.Bend); w.Write(p.Swing); }
+        }
+
+        private static void Stills(BinaryReader r, GooSystem sys)
+        {
+            int c = r.ReadInt32();
+            for (int i = 0; i < c; i++)
+            {
+                var p = sys.Pairs.ById(r.ReadInt32());
+                bool still = r.ReadBoolean();
+                float bend = r.ReadSingle(), swing = r.ReadSingle();
+                if (p == null) continue;
+                p.Still = still; p.Bend = bend; p.Swing = swing;
+                if (still) for (int s = 0; s < GooPair.Most; s++) p.Ease[s] = 1f;
+            }
+        }
+
+        private static void Rests(BinaryReader r)
+        {
+            foreach (var d in new[] { _nodeRest, _pieceRest, _pairRest })
+            {
+                int c = r.ReadInt32();
+                for (int i = 0; i < c; i++) { int k = r.ReadInt32(); Vector3 p = V3(r), n = V3(r); d[k] = new KeyValuePair<Vector3, Vector3>(p, n); }
+            }
         }
 
         private static void Meshes(BinaryWriter w, GooSystem sys)
@@ -148,6 +337,9 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                     for (int i = 0; i < S.NCount; i++)
                         if (S.N[i].St != Ns.Dead && S.N[i].Keep) { w.Write(map[i]); w.Write(S.N[i].Width); w.Write(S.N[i].Brake); w.Write(S.N[i].Sag); }
                 }
+                Rests(w, sys, map, pieces);
+                Flying(w, S, map);
+                Stills(w, sys);
                 return ms.ToArray();
             }
         }
@@ -213,7 +405,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 for (int side = 0; side < 2; side++)
                 {
                     GooHit h;
-                    PairHit(r, sys, mesh, same, version, out h);
+                    PairHit(r, sys, mesh, same, version, out h, p, i, side, -1);
                     p.End[side] = h;
                 }
                 if (two)
@@ -225,7 +417,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                             if (!r.ReadBoolean()) continue;
                             GooHit h;
                             // a place on a mesh that is gone or another: put again around the pair's end
-                            if (PairHit(r, sys, mesh, same, version, out h)) { p.Fix[side, s] = h; p.Fixed[side, s] = true; }
+                            if (PairHit(r, sys, mesh, same, version, out h, p, i, side, s)) { p.Fix[side, s] = h; p.Fixed[side, s] = true; }
                         }
                 }
                 for (int s = 0; s < GooPair.Most; s++) { p.A[s] = node(r.ReadInt32()); p.B[s] = node(r.ReadInt32()); }
@@ -248,11 +440,17 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         }
 
         /// <summary>A place of a two-point string; false when it was on a mesh that is not there as it was.</summary>
-        private static bool PairHit(BinaryReader r, GooSystem sys, int[] mesh, bool[] same, int version, out GooHit h)
+        private static bool PairHit(BinaryReader r, GooSystem sys, int[] mesh, bool[] same, int version, out GooHit h, GooPair pair, int no, int side, int s)
         {
             h = new GooHit { Surf = r.ReadInt32(), Plane = r.ReadInt32(), At = An(r), Point = V3(r), Normal = V3(r) };
             if (h.Surf < 0) return true;
             int ms = h.Surf < mesh.Length ? mesh[h.Surf] : -1;
+            if (ms >= 0 && !Fit(sys, version, ms, same[h.Surf], -1, Vector3.zero, ref h.At) && Other(sys, version, ms))
+            {
+                h.Surf = ms;
+                _pairsOff.Add(new Astray { Pair = pair, Side = side, S = s, I = PairKey(no, side, s), Mesh = ms, P = h.Point, N = h.Normal });
+                return true;
+            }
             h.Surf = ms >= 0 && Fit(sys, version, ms, same[h.Surf], -1, Vector3.zero, ref h.At) ? ms : -1;
             return h.Surf >= 0;
         }
@@ -344,10 +542,12 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 foreach (var e in sys.Emitters) e.ForgetShots();
                 S.Clear(false);
                 sys.Pairs.Clear();
+                sys.Strokes.Clear();
                 sys.Pools.Clear(false);
                 S.Unlimited = true;
+                ForgetAstray();
                 try { ReadGoo(sys, r, version, key, emitterId, mc, mesh, same, ec, em); }
-                finally { S.Unlimited = false; }
+                finally { S.Unlimited = false; PutAstray(sys); }
                 foreach (var e in sys.Emitters) e.ResumeShots();
                 S.Lengths();
                 sys.Pools.Rebuild();
@@ -406,6 +606,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                         {
                             int m = surf < mc ? mesh[surf] : -1;
                             if (m >= 0 && Fit(sys, version, m, same[surf], tri, bary, ref n.At)) n.Surf = m;
+                            else if (m >= 0 && Other(sys, version, m)) { n.Surf = m; _nodesOff.Add(new Astray { K = k, I = i, Mesh = m, P = p, N = nn }); }
                             // the mesh is gone or another one: it falls and finds the nearest skin again
                             else { n.St = Ns.Free; n.Ignore = 0f; n.V = Vector3.zero; }
                         }
@@ -453,14 +654,17 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                         pm[i] = r.ReadInt32();
                     }
                     int ms = -1;
+                    bool off = false;
                     if (surf >= 0)
                     {
                         ms = surf < mc ? mesh[surf] : -1;
-                        if (ms < 0 || !Fit(sys, version, ms, same[surf], tri, bary, ref an)) continue;
+                        off = ms >= 0 && !Fit(sys, version, ms, same[surf], tri, bary, ref an);
+                        if (ms < 0 || (off && !Other(sys, version, ms))) continue;
                     }
                     else an = new Anchor { P = p, N = nn };
                     int e = me >= 0 && me < ec ? em[me] : -1;
                     int k = sys.Pools.Add(p, nn, ms, ms >= 0 ? -1 : tri, an, vol, e, life, paint);
+                    if (off) _piecesOff.Add(new Astray { K = k, I = i, Mesh = ms, P = p, N = nn });
                     sys.Pools.A[k].Age = age; sys.Pools.A[k].Fade = fade; sys.Pools.A[k].Put = put; sys.Pools.A[k].Order = order;
                     sys.Pools.A[k].Out = outs; sys.Pools.A[k].OwnCol = own; sys.Pools.A[k].Col = col;
                     sys.Pools.Seen(order);
@@ -519,7 +723,10 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                     if (kind == 1 || kind == 2) { S.KillNode(idx[a]); continue; }
                     S.N[idx[a]].Rain = kind;
                 }
-                if (r.BaseStream.Length - r.BaseStream.Position < 8 || r.ReadInt32() != JuiceMark) return;
+                if (r.BaseStream.Length - r.BaseStream.Position < 8) return;
+                int last = r.ReadInt32();
+                if (last == RestMark) { Rests(r); After(r, sys, idx, nc); return; }
+                if (last != JuiceMark) return;
                 int kc = r.ReadInt32();
                 for (int i = 0; i < kc; i++)
                 {
@@ -532,6 +739,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                     n.Keep = true; n.Width = n.R = n.Rd = width; n.Brake = brake; n.Sag = sag; n.Webbed = true;
                     if (n.St == Ns.Stuck) { n.Lift = Mathf.Min(0.004f, 0.35f * width); n.Lay = 1f; }
                 }
+                if (r.BaseStream.Length - r.BaseStream.Position >= 8 && r.ReadInt32() == RestMark) Rests(r);
+                After(r, sys, idx, nc);
             }
         }
 
@@ -557,7 +766,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             return a;
         }
 
-        public static byte[] Frame(GooSystem sys)
+        /// <summary>`era`: which list of the recording says on what meshes this is (-1: none).</summary>
+        public static byte[] Frame(GooSystem sys, int era = -1)
         {
             var S = sys.Strands;
             using (var ms = new MemoryStream(S.Alive * 30 + S.LinksAlive * 5 + sys.Pools.Alive * 44 + 64))
@@ -639,9 +849,10 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                     for (int i = 0; i < S.NCount; i++)
                     {
                         if (S.N[i].St == Ns.Dead || !S.N[i].Dissolves) continue;
-                        w.Write((ushort)map[i]); w.Write(S.N[i].Keep); w.Write(H(S.N[i].Width));
+                        w.Write((ushort)map[i]); w.Write((byte)(S.N[i].Keep ? S.N[i].Flies ? 3 : 1 : 0)); w.Write(H(S.N[i].Thin ? S.N[i].R : S.N[i].Width));
                     }
                 }
+                if (era >= 0) { w.Write(EraMark); w.Write(era); }
                 return ms.ToArray();
             }
         }
@@ -660,8 +871,12 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         }
 
         /// <summary>`ids`: the emitters the numbers in the frame mean; null = as they are.</summary>
+        /// <summary>The era of the frame shown last, -1 = it says none.</summary>
+        public static int LastEra = -1;
+
         public static void Show(GooSystem sys, byte[] bytes, int version = FrameVersion, int[] ids = null)
         {
+            LastEra = -1;
             var S = sys.Strands;
             S.Clear(false);
             sys.Pools.Clear(false);
@@ -805,15 +1020,17 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                         for (int i = 0; i < jn; i++)
                         {
                             int j = r.ReadUInt16();
-                            bool keep = r.ReadBoolean();
+                            byte what = r.ReadByte();         // older versions read it as yes or no
+                            bool keep = what != 0;
                             float width = F(r.ReadUInt16());
                             if (j >= nc || idx[j] < 0) continue;
                             ref Node n = ref S.N[idx[j]];
                             // it does not age here: only marked as goo that turns see-through
-                            if (keep) { n.Keep = true; n.Width = n.R = width; } else n.FadeAt = 1e9f;
+                            if (keep) { n.Keep = true; n.Flies = what == 3; n.Width = n.R = width; } else n.FadeAt = 1e9f;
                         }
                         continue;
                     }
+                    if (mark == EraMark) { LastEra = r.ReadInt32(); continue; }
                     if (mark != RainFrameMark) break;
                     int rn = r.ReadInt32();
                     for (int i = 0; i < rn; i++)
@@ -831,6 +1048,131 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
     /// <summary>One pass of Timeline kept frame by frame, so scrubbing and exporting show exactly the same goo.</summary>
     internal class GooRecording
     {
+        /// <summary>0.16.0: a mesh goo lay on while this was recorded, and its points as it was made.</summary>
+        internal class Mark { public int Points, Corners; public Vector3[] Rest; }
+
+        /// <summary>By the numbers frames carry: the meshes, each by its place in the list. A new one when one was swapped while recording.</summary>
+        public readonly List<Dictionary<int, Mark>> Eras = new List<Dictionary<int, Mark>>();
+
+        private int Era(GooSystem sys)
+        {
+            var ms = sys.Strands.Skin.Meshes;
+            if (Eras.Count == 0) Eras.Add(new Dictionary<int, Mark>());
+            var now = Eras[Eras.Count - 1];
+            if (_seen.Length < ms.Count) _seen = new bool[ms.Count * 2];
+            System.Array.Clear(_seen, 0, _seen.Length);
+            for (int i = 0; i < sys.Strands.NCount; i++) if (sys.Strands.N[i].St == Ns.Stuck && sys.Strands.N[i].Surf >= 0) _seen[sys.Strands.N[i].Surf] = true;
+            for (int i = 0; i < sys.Pools.Count; i++) if (sys.Pools.A[i].Alive && sys.Pools.A[i].Surf >= 0) _seen[sys.Pools.A[i].Surf] = true;
+            for (int i = 0; i < ms.Count; i++)
+            {
+                if (!_seen[i] || !ms[i].Skinned) continue;
+                Mark m;
+                if (now.TryGetValue(i, out m))
+                {
+                    if (m.Points == ms[i].Points && m.Corners == ms[i].CornersNow) continue;
+                    now = new Dictionary<int, Mark>(now);
+                    Eras.Add(now);
+                }
+                now[i] = new Mark { Points = ms[i].Points, Corners = ms[i].CornersNow, Rest = ms[i].Rest };
+            }
+            return Eras.Count - 1;
+        }
+
+        private bool[] _seen = new bool[16];
+        private readonly List<int> _off = new List<int>();
+        private Dictionary<int, Mark> _by;
+        private GooSystem _sys;
+        private System.Action<int, int> _putNodes, _putPieces;
+
+        /// <summary>Goo of the frame just shown that lay on a mesh of other points than now: tied to the same place of the mesh of now.</summary>
+        private void OntoNow(GooSystem sys)
+        {
+            if (GooState.LastEra < 0 || GooState.LastEra >= Eras.Count) return;
+            _by = Eras[GooState.LastEra];
+            _off.Clear();
+            var ms = sys.Strands.Skin.Meshes;
+            foreach (var kv in _by)
+                if (kv.Key < ms.Count && ms[kv.Key].Alive && ms[kv.Key].Points > 0 && (kv.Value.Points != ms[kv.Key].Points || kv.Value.Corners != ms[kv.Key].CornersNow) && kv.Value.Rest != null && ms[kv.Key].RestReady()) _off.Add(kv.Key);
+            if (_off.Count == 0) return;
+            _sys = sys;
+            ParallelFor.Run(sys.Strands.NCount, _putNodes ?? (_putNodes = PutNodes), 64);
+            ParallelFor.Run(sys.Pools.Count, _putPieces ?? (_putPieces = PutPieces), 64);
+            _sys = null;
+        }
+
+        private void Onto(int surf, ref Anchor at)
+        {
+            Vector3 p, n;
+            Anchor b;
+            if (_off.Contains(surf) && SkinMesh.RestPlace(_by[surf].Rest, ref at, out p, out n) && _sys.Strands.Skin.Meshes[surf].AtRest(p, n, out b)) at = b;
+        }
+
+        private void PutNodes(int from, int to) { var N = _sys.Strands.N; for (int i = from; i < to; i++) if (N[i].St == Ns.Stuck && N[i].Surf >= 0) Onto(N[i].Surf, ref N[i].At); }
+        private void PutPieces(int from, int to) { var A = _sys.Pools.A; for (int i = from; i < to; i++) if (A[i].Alive && A[i].Surf >= 0) Onto(A[i].Surf, ref A[i].At); }
+
+        /// <summary>The eras as saved in a scene: each mesh's points once, 16 bits a number (2 m / 65535 = 0.03 mm).</summary>
+        public byte[] WriteEras()
+        {
+            var ids = new Dictionary<Vector3[], int>();
+            var all = new List<Vector3[]>();
+            foreach (var e in Eras) foreach (var m in e.Values) if (m.Rest != null && !ids.ContainsKey(m.Rest)) { ids[m.Rest] = all.Count; all.Add(m.Rest); }
+            using (var ms = new MemoryStream())
+            using (var w = new BinaryWriter(ms))
+            {
+                w.Write(1);
+                w.Write(all.Count);
+                foreach (var v in all)
+                {
+                    Vector3 lo = Vector3.one * 1e9f, hi = -lo;
+                    foreach (var p in v) { lo = Vector3.Min(lo, p); hi = Vector3.Max(hi, p); }
+                    w.Write(v.Length);
+                    for (int k = 0; k < 3; k++) { w.Write(lo[k]); w.Write(hi[k]); }
+                    foreach (var p in v) for (int k = 0; k < 3; k++) w.Write((ushort)Mathf.RoundToInt(65535f * Mathf.InverseLerp(lo[k], hi[k], p[k])));
+                }
+                w.Write(Eras.Count);
+                foreach (var e in Eras)
+                {
+                    w.Write(e.Count);
+                    foreach (var kv in e) { w.Write(kv.Key); w.Write(kv.Value.Points); w.Write(kv.Value.Corners); w.Write(kv.Value.Rest != null ? ids[kv.Value.Rest] : -1); }
+                }
+                return ms.ToArray();
+            }
+        }
+
+        public void ReadEras(byte[] bytes)
+        {
+            Eras.Clear();
+            using (var r = new BinaryReader(new MemoryStream(bytes)))
+            {
+                if (r.ReadInt32() != 1) return;
+                var all = new List<Vector3[]>();
+                int n = r.ReadInt32();
+                for (int i = 0; i < n; i++)
+                {
+                    var v = new Vector3[r.ReadInt32()];
+                    Vector3 lo = Vector3.zero, hi = lo;
+                    for (int k = 0; k < 3; k++) { lo[k] = r.ReadSingle(); hi[k] = r.ReadSingle(); }
+                    for (int j = 0; j < v.Length; j++) for (int k = 0; k < 3; k++) v[j][k] = Mathf.Lerp(lo[k], hi[k], r.ReadUInt16() / 65535f);
+                    all.Add(v);
+                }
+                int c = r.ReadInt32();
+                for (int i = 0; i < c; i++)
+                {
+                    var e = new Dictionary<int, Mark>();
+                    int k = r.ReadInt32();
+                    for (int j = 0; j < k; j++)
+                    {
+                        int at = r.ReadInt32();
+                        var m = new Mark { Points = r.ReadInt32(), Corners = r.ReadInt32() };
+                        int id = r.ReadInt32();
+                        if (id >= 0 && id < all.Count) m.Rest = all[id];
+                        e[at] = m;
+                    }
+                    Eras.Add(e);
+                }
+            }
+        }
+
         public const float Fps = 60f;
         public readonly List<byte[]> Frames = new List<byte[]>();
         public bool Enabled = true, SaveInScene;
@@ -861,6 +1203,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
 
         public void Drop()
         {
+            Eras.Clear();
             Frames.Clear();
             Tail.Clear();
             Recording = false;
@@ -869,6 +1212,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         public void Start(GooSystem sys)
         {
             if (!TimelineClock.Installed) return;
+            Eras.Clear();
             Frames.Clear();
             Tail.Clear();
             Ids = sys.Emitters.ConvertAll(e => e.Id).ToArray();
@@ -900,7 +1244,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 {
                     int j = Mathf.RoundToInt(t * Fps);
                     while (Tail.Count <= j) Tail.Add(null);
-                    Tail[j] = GooState.Frame(sys);
+                    Tail[j] = GooState.Frame(sys, Era(sys));
                     return;
                 }
                 Recording = false;
@@ -913,7 +1257,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             int end = Mathf.RoundToInt(TimelineClock.Duration * Fps);
             if (end > 0 && i >= end) return;
             while (Frames.Count <= i) Frames.Add(null);
-            Frames[i] = GooState.Frame(sys);
+            Frames[i] = GooState.Frame(sys, Era(sys));
             if (Ids.Length != sys.Emitters.Count) Ids = sys.Emitters.ConvertAll(e => e.Id).ToArray();
         }
 
@@ -941,7 +1285,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         public void Put(GooSystem sys, byte[] frame)
         {
             GooState.Show(sys, frame, GooState.FrameVersion, Ids);
-            sys.PlaceSurfaces(0f);
+            sys.PlaceSurfaces(0f, true);
+            OntoNow(sys);
             sys.Strands.FollowSkin();
             sys.Pools.FollowSkin(sys.Strands.Skin);
             sys.Strands.Lengths();

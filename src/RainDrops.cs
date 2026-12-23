@@ -88,6 +88,17 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             return DCount++;
         }
 
+        /// <summary>0.18.0: drops of one source in the air.</summary>
+        public int Count(int em)
+        {
+            int n = 0;
+            for (int i = 0; i < DCount; i++) if (D[i].Em == em) n++;
+            return n;
+        }
+
+        /// <summary>0.18.0: a splash picture where a body or goo hit a puddle's water.</summary>
+        public void Crown(Vector3 p, Vector3 n, float size, Emitter e, int em) { AddSplash(p, n, -1, new Anchor(), 0, size, e, em); }
+
         // ------------------------------------------------------------------ clearing
 
         public void Clear() { DCount = SCount = WCount = 0; }
@@ -194,15 +205,17 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 if (em < 0 || em >= es.Count) { d.Age = 1e9f; continue; }
                 var p = es[em].P;
                 d.O = d.P;
-                d.V *= Mathf.Exp(-p[(int)Pm.AirDrag] * h);
-                d.V.y -= p[(int)Pm.Gravity] * h;
+                // 0.18.0: water splashed out of a puddle falls as water does, whatever a goo setting left there says
+                bool pud = es[em].IsPuddle;
+                d.V *= Mathf.Exp(-(pud ? 0.4f : p[(int)Pm.AirDrag]) * h);
+                d.V.y -= (pud ? 9.81f : p[(int)Pm.Gravity]) * h;
                 float sp = d.V.sqrMagnitude;
                 if (sp > 144f) d.V *= 12f / Mathf.Sqrt(sp);
                 d.P += d.V * h;
                 d.Age += h;
                 float best = 2f;
                 // the water of a puddle: where the way goes down through its plane
-                if (p[(int)Pm.FallIn] > 0.5f)
+                if (pud || p[(int)Pm.FallIn] > 0.5f)
                     for (int k = 0; k < _npud; k++)
                     {
                         ref Pud u = ref _pud[k];
@@ -254,11 +267,14 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 if (kind == 2)
                 {
                     var u = _pud[_hp[i]];
+                    // what was splashed up falls back with a small ring; only the big drops show one
+                    if (e.IsPuddle) size = d.R > 0.0016f ? 5f * d.R / Mathf.Max(0.05f, e[Pm.SprCrown]) : 0f;
                     AddSplash(at, u.Up, -1, new Anchor(), 0, e[Pm.SprCrown] * size, e, d.Em);
                     float x = Vector3.Dot(at - u.C, u.Right), z = Vector3.Dot(at - u.C, u.Fwd);
                     float speed = Mathf.Max(0.3f, Mathf.Abs(Vector3.Dot(d.V, u.Up)));
                     float vol = 4.18879f * d.R * d.R * d.R;
                     u.P.Stir(x, z, u.P.E[Pm.RippleStrength] * Mathf.Min(0.004f, vol * speed * 0.25f / (4f * d.R * d.R + 1e-7f)), Mathf.Max(0.006f, 3f * d.R));
+                    if (!e.IsPuddle && u.P.Deep) u.P.Plop(sys, x, z, d.R, speed);
                     u.P.Caught++;
                     HitPuddle++;
                     continue;

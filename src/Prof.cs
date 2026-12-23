@@ -11,7 +11,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         // 13: bone matrices of skinned meshes (inside bake and refresh), 27: moving their shapes (inside bake)
         public const int Matrices = 13, SkinWork = 27;
         public const int Pools = 14, Emitters = 15, Bake = 16, FollowFirst = 17, After = 18, Present = 19,
-            Refresh = 20, Places = 21, FollowStrands = 22, FollowPools = 23, Splats = 24, Upload = 25, Surfaces = 26, Rain = 28, Count = 29;
+            Refresh = 20, Places = 21, FollowStrands = 22, FollowPools = 23, Splats = 24, Upload = 25, Surfaces = 26, Rain = 28, Puddles = 29, Count = 30;
 
         public static readonly long[] T = new long[Count];
         public static int Frames, Steps;

@@ -170,7 +170,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             L("Love juice", Col(0.96f, 0.98f, 1f, 0.95f), k =>
             {
                 k.AlphaHead = 0.5f; k.AlphaTail = 0.35f; k.Fresnel = 0.3f; k.Shade = 0.1f; k.Spec = 1f; k.SpecSize = 0.03f; k.Light = 0.2f; k.Relief = 11f; k.EdgeSoft = 0.05f;
-                k.Clarity = 0.93f; k.Rim = 0.9f; k.RimWidth = 2f; k.Glint = 1f; k.GlintSize = 0.14f; k.Glow = 0.35f; k.GlowWidth = 6f; k.Contour = 0.6f; k.Line = new Color(0.42f, 0.2f, 0.24f);
+                k.Clarity = 0.93f; k.Rim = 0.9f; k.RimWidth = 2f; k.Glint = 1f; k.GlintSize = 0.14f; k.Glow = 0.35f; k.GlowWidth = 6f; k.Contour = 0.6f; k.Shine = 0.8f; k.Line = new Color(0.42f, 0.2f, 0.24f);
             });
             // deep and glossy, nearly opaque even where it is thin
             L("Blood", Col(0.42f, 0.02f, 0.03f, 0.1f), k => { k.AlphaHead = 1f; k.AlphaTail = 0.85f; k.Shade = 0.75f; k.Spec = 0.5f; k.SpecSize = 0.018f; k.Fresnel = 0.15f; k.Relief = 8f; k.EdgeSoft = 0.05f; k.Light = 0.3f; });
@@ -278,7 +278,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             look.FromNumbers(d);
             // 0.13.0: a preset from before then has no clear liquid
             var plain = new GooLook();
-            foreach (var f in new[] { "Clarity", "Rim", "RimWidth", "Glint", "GlintSize", "Glow", "GlowWidth", "Contour" })
+            foreach (var f in new[] { "Clarity", "Rim", "RimWidth", "Glint", "GlintSize", "Glow", "GlowWidth", "Contour", "Shine" })
                 if (!d.ContainsKey("look." + f)) { var fi = typeof(GooLook).GetField(f); fi.SetValue(look, fi.GetValue(plain)); }
         }
     }
