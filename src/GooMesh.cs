@@ -49,7 +49,12 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             _go = new GameObject("stringgoo_mesh");
             Object.DontDestroyOnLoad(_go);
             _go.layer = layer;
+#if KKS
             _mesh = new Mesh { name = "StringGoo", indexFormat = IndexFormat.UInt32 };
+#else
+            // Unity 5.6 has 16-bit indices only
+            _mesh = new Mesh { name = "StringGoo" };
+#endif
             _mesh.MarkDynamic();
             _go.AddComponent<MeshFilter>().sharedMesh = _mesh;
             _rend = _go.AddComponent<MeshRenderer>();
@@ -225,6 +230,19 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 }
 
             _mesh.Clear();
+#if !KKS
+            Full = _v.Count > MaxVerts;
+            if (Full)
+            {
+                // what does not fit is left out, whole triangles at a time
+                int w = 0;
+                for (int i = 0; i + 2 < _t.Count; i += 3)
+                    if (_t[i] < MaxVerts && _t[i + 1] < MaxVerts && _t[i + 2] < MaxVerts) { _t[w++] = _t[i]; _t[w++] = _t[i + 1]; _t[w++] = _t[i + 2]; }
+                _t.RemoveRange(w, _t.Count - w);
+                _v.RemoveRange(MaxVerts, _v.Count - MaxVerts); _n.RemoveRange(MaxVerts, _n.Count - MaxVerts); _uv.RemoveRange(MaxVerts, _uv.Count - MaxVerts);
+                _tan.RemoveRange(MaxVerts, _tan.Count - MaxVerts); _c.RemoveRange(MaxVerts, _c.Count - MaxVerts);
+            }
+#endif
             if (_t.Count == 0) { _rend.enabled = false; return; }
             _mesh.SetVertices(_v);
             _mesh.SetNormals(_n);

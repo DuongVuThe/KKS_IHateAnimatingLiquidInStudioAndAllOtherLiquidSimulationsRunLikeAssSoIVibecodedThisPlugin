@@ -247,7 +247,21 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             _rect.x = Mathf.Clamp(_rect.x, 60f - _rect.width, Screen.width - 60f);
         }
 
+#if !KKS
+        /// <summary>KK draws plugin windows without the step from linear light to screen colours: grey comes out nearly
+        /// black, and buttons and slider tracks could not be seen. On for this window only.</summary>
         private void Draw(int id)
+        {
+            bool was = GL.sRGBWrite;
+            GL.sRGBWrite = true;
+            try { DrawAll(id); }
+            finally { GL.sRGBWrite = was; }
+        }
+
+        private void DrawAll(int id)
+#else
+        private void Draw(int id)
+#endif
         {
             var ev = Event.current;
             if (ev.type == EventType.MouseDown) _held = true;

@@ -1,8 +1,10 @@
 # IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIVibecodedThisPlugin
 
-A Koikatsu Sunshine Studio (CharaStudio) plugin for stringy, sticky, dripping goo, rain and puddles that you can pose, animate with Timeline and save in your scene.
+A Studio (CharaStudio) plugin for Koikatsu and Koikatsu Sunshine, for stringy, sticky, dripping goo, rain and puddles that you can pose, animate with Timeline and save in your scene.
 
 It is not a real fluid simulation. The goo is a set of strings made of small blobs that stretch, thin out, gather into heads and snap, stick to skin and items, and pile up in slow heaps. It is drawn flat in one pass, so it stays fast enough to animate in Studio.
+
+**New here? The [illustrated guide](docs/GUIDE.md) shows every step with pictures and clips.**
 
 ## What it can do
 
@@ -10,11 +12,11 @@ It is not a real fluid simulation. The goo is a set of strings made of small blo
 - **Shooting:** pour, squirt, burst and fade burst (juice strands that let go, fly on, break up and vanish), with control over speed, spread, thickness and stickiness.
 - **Strings:** strings between a source and another point, such as saliva between lips, that stretch, sag and snap.
 - **Two-point strings:** click two points to put strings between them. They can also run without physics: they keep their shape, and you set how far they hang and how much they swing.
-- **Sticking:** goo lands on skin and items, hangs as webs, drips, and gathers into creeping heaps. It keeps its place on skin moved by Squish, Jiggle or BubbleBody.
+- **Sticking:** goo lands on skin and items, hangs as webs, drips, and gathers into creeping heaps. In Koikatsu Sunshine it keeps its place on skin moved by Squish, Jiggle or BubbleBody.
 - **Paint tool:** draw juice strands or juice around a spot directly on a body, and erase them. The camera stays free while the brush is on (Ctrl + drag turns it anywhere), the mouse wheel sets the brush size, and Ctrl+Z undoes strokes one by one (the last 20 are kept).
 - **Rain:** drops with splashes, crowns, trails and wet patches that dry over time.
 - **Puddles:** water with depth. The faster something hits it, the higher the waves, with splashing drops and crowns.
-- **Bubbles:** bubbles in the goo, and on bodies when BubbleBody is installed.
+- **Bubbles:** bubbles in the goo, and on bodies when BubbleBody is installed (Koikatsu Sunshine).
 - **Look:** a built-in flat look with colour, opacity, shading, outline, clear "love juice" and draw order (render queue), or a mesh drawn with any item's material through MaterialEditor.
 - **Surfaces:** choose which meshes goo lands on (add the selected item, or scan meshes), plus a floor and DynamicBone Plane Collider planes.
 - **Timeline:** key the actions and settings, record a pass so scrubbing and video exports play back the same every time, and turn a movement into fade burst keys.
@@ -27,13 +29,16 @@ Open the window in Studio with **Ctrl+Alt+G** (you can change it in the BepInEx 
 
 ## Requirements
 
-- Koikatsu Sunshine with BepInEx 5
-- KKSAPI (KKAPI) and ExtensibleSaveFormat (both in KKS_ModdingAPI)
-- Optional: Timeline, MaterialEditor, BubbleBody, NodesConstraints, DynamicBone Plane Collider, Screencap or VideoExport
+- Koikatsu or Koikatsu Sunshine, with BepInEx 5
+- The modding API (KKAPI in Koikatsu, KKSAPI in Koikatsu Sunshine) and ExtensibleSaveFormat
+- Optional: Timeline, MaterialEditor, BubbleBody (Koikatsu Sunshine only), NodesConstraints, DynamicBone Plane Collider, Screencap or VideoExport
 
 ## Install
 
-Copy `KKS_IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIVibecodedThisPlugin.dll` to `BepInEx/plugins`.
+Copy the DLL for your game to `BepInEx/plugins`:
+
+- Koikatsu: `KK_IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIVibecodedThisPlugin.dll`
+- Koikatsu Sunshine: `KKS_IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIVibecodedThisPlugin.dll`
 
 ## Credits
 

@@ -1,27 +1,36 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIVibecodedThisPlugin for Koikatsu Sunshine Studio (Unity 2019.4, .NET 4.6).
+    IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIVibecodedThisPlugin for Studio in both games.
 
-      dotnet build -c Release   ->  bin/KKS_IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIVibecodedThisPlugin.dll
+      dotnet build -c KKS   ->  bin/KKS_IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIVibecodedThisPlugin.dll   (Koikatsu Sunshine: Unity 2019.4, .NET 4.6; -c Release is the same)
+      dotnet build -c KK    ->  bin/KK_IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIVibecodedThisPlugin.dll    (Koikatsu: Unity 5.6, .NET 3.5)
 
-    Put the game's DLLs (list below) in lib/, or point GameLib at another folder:
-      dotnet build -c Release -p:GameLib=D:\path\to\dlls
+    Put the game's DLLs (list below) in lib/ (Koikatsu Sunshine) and lib/KK/ (Koikatsu), or point GameLib at another folder:
+      dotnet build -c KKS -p:GameLib=D:\path\to\dlls
     unity/ holds the shaders; build.ps1 rebuilds build/stringgoo.unity3d with Unity 5.6.2f1, which is embedded here.
   -->
 
   <PropertyGroup>
+    <Configurations>KKS;KK;Release</Configurations>
+    <Game>KKS</Game>
+    <Game Condition="'$(Configuration)' == 'KK'">KK</Game>
     <TargetFramework>net46</TargetFramework>
+    <TargetFramework Condition="'$(Game)' == 'KK'">net35</TargetFramework>
+    <DefineConstants>$(DefineConstants);$(Game)</DefineConstants>
+    <Optimize>true</Optimize>
     <LangVersion>latest</LangVersion>
     <RootNamespace>IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIVibecodedThisPlugin</RootNamespace>
-    <AssemblyName>KKS_IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIVibecodedThisPlugin</AssemblyName>
+    <AssemblyName>$(Game)_IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIVibecodedThisPlugin</AssemblyName>
     <Version>0.19.2</Version>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <OutputPath>bin\</OutputPath>
     <NoWarn>$(NoWarn);CS0436;MSB3277</NoWarn>
-    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <!-- also keeps one game's DLLs in lib/ from being taken for the other's -->
+    <EnableDefaultItems>false</EnableDefaultItems>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <GameLib Condition="'$(GameLib)' == '' And '$(Game)' == 'KK'">lib\KK</GameLib>
     <GameLib Condition="'$(GameLib)' == ''">lib</GameLib>
   </PropertyGroup>
 
@@ -36,9 +45,12 @@
     <Reference Include="UnityEngine.UI"><HintPath>$(GameLib)\UnityEngine.UI.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="BepInEx"><HintPath>$(GameLib)\BepInEx.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="0Harmony"><HintPath>$(GameLib)\0Harmony.dll</HintPath><Private>false</Private></Reference>
-    <Reference Include="KKS_ExtensibleSaveFormat"><HintPath>$(GameLib)\KKS_ExtensibleSaveFormat.dll</HintPath><Private>false</Private></Reference>    
     <Reference Include="Timeline"><HintPath>$(GameLib)\Timeline.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="System.Xml"><HintPath>$(GameLib)\System.Xml.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(Game)' == 'KKS'">
+    <Reference Include="KKS_ExtensibleSaveFormat"><HintPath>$(GameLib)\KKS_ExtensibleSaveFormat.dll</HintPath><Private>false</Private></Reference>    
     <Reference Include="UnityEngine.CoreModule"><HintPath>$(GameLib)\UnityEngine.CoreModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.AnimationModule"><HintPath>$(GameLib)\UnityEngine.AnimationModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.AssetBundleModule"><HintPath>$(GameLib)\UnityEngine.AssetBundleModule.dll</HintPath><Private>false</Private></Reference>
@@ -48,6 +60,11 @@
     <Reference Include="UnityEngine.InputLegacyModule"><HintPath>$(GameLib)\UnityEngine.InputLegacyModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.UIModule"><HintPath>$(GameLib)\UnityEngine.UIModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="KKSAPI"><HintPath>$(GameLib)\KKSAPI.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(Game)' == 'KK'">
+    <Reference Include="ExtensibleSaveFormat"><HintPath>$(GameLib)\ExtensibleSaveFormat.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="KKAPI"><HintPath>$(GameLib)\KKAPI.dll</HintPath><Private>false</Private></Reference>
   </ItemGroup>
 
 </Project>

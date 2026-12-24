@@ -69,6 +69,10 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             Round = E[Pm.PudRound] > 0.5f;
             Corner = Round ? 0f : Mathf.Clamp01(E[Pm.PudCorner]) * Mathf.Min(Hx, Hz);
             int most = Mathf.Clamp(Mathf.RoundToInt(E[Pm.PudDetail]), 32, 256);
+#if !KKS
+            // a mesh in KK (Unity 5.6) has 65,535 corners at most: 254 x 254, a square puddle of 253 cells a side
+            most = Mathf.Min(most, 253);
+#endif
             int nx = Hx >= Hz ? most : Mathf.Max(8, Mathf.RoundToInt(most * Hx / Hz));
             int nz = Hz >= Hx ? most : Mathf.Max(8, Mathf.RoundToInt(most * Hz / Hx));
             if (nx != Nx || nz != Nz)
@@ -465,7 +469,9 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                     t[n++] = a + 1; t[n++] = a + vx; t[n++] = a + vx + 1;
                 }
             _mesh.Clear();
+#if KKS
             _mesh.indexFormat = vx * vz > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16;
+#endif
             _mesh.vertices = v;
             _mesh.uv = uv;
             _mesh.triangles = t;

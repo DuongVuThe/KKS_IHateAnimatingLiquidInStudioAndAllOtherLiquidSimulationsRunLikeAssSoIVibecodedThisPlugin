@@ -20,7 +20,12 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             if (Win != null) return;
             // a solid window: the scene behind does not show through the text
             var bg = new Texture2D(1, 1) { hideFlags = HideFlags.HideAndDontSave };
+#if KKS
             bg.SetPixel(0, 0, new Color(0.13f, 0.13f, 0.14f, 0.98f));
+#else
+            // the same grey on the screen: KK draws the window's back before Draw, so without the step to screen colours
+            bg.SetPixel(0, 0, new Color(0.4f, 0.4f, 0.41f, 0.98f));
+#endif
             bg.Apply();
             _white = new Texture2D(1, 1) { hideFlags = HideFlags.HideAndDontSave };
             _white.SetPixel(0, 0, Color.white);

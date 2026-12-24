@@ -43,7 +43,9 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
 
         // the camera's view, a little wider: goo outside it gets no splats on screen
         private readonly Vector4[] _view = new Vector4[6];
+#if KKS
         private readonly Plane[] _planes = new Plane[6];
+#endif
         private bool _cull;
 
         private bool Seen(Vector3 p, float r)
@@ -1502,8 +1504,12 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             _cull = _cam != null && ScreenOnly;
             if (_cull)
             {
+#if KKS
                 GeometryUtility.CalculateFrustumPlanes(_cam, _planes);
                 var pl = _planes;
+#else
+                var pl = GeometryUtility.CalculateFrustumPlanes(_cam);
+#endif
                 // a margin, so that what comes into view is there already
                 for (int k = 0; k < 6; k++) { Vector3 vn = pl[k].normal; _view[k] = new Vector4(vn.x, vn.y, vn.z, pl[k].distance + 0.05f); }
             }

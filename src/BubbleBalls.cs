@@ -58,6 +58,9 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             Vector3[] u; int[] tri;
             Unit(fine, out u, out tri);
             int at = _v.Count;
+#if !KKS
+            if (at + u.Length > MaxVerts) return;
+#endif
             // it trembles along an axis of its own
             float a = seed * 40f, h = Mathf.Cos(seed * 91f), s = Mathf.Sqrt(Mathf.Max(0f, 1f - h * h));
             Vector3 axis = new Vector3(Mathf.Cos(a) * s, h, Mathf.Sin(a) * s);
@@ -84,7 +87,11 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             {
                 _go = new GameObject("stringgoo_balls") { layer = 10 };
                 Object.DontDestroyOnLoad(_go);
+#if KKS
                 _mesh = new Mesh { name = "StringGooBalls", indexFormat = IndexFormat.UInt32 };
+#else
+                _mesh = new Mesh { name = "StringGooBalls" };
+#endif
                 _mesh.MarkDynamic();
                 _go.AddComponent<MeshFilter>().sharedMesh = _mesh;
                 _rend = _go.AddComponent<MeshRenderer>();

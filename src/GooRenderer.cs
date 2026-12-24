@@ -192,12 +192,26 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             Placers1();
             if (!_ok || Count == 0) return;
             if (_split) { UploadBatches(); return; }
+#if KKS
             if (_buffer == null || _buffer.count < Count)
+#else
+            // Unity 5.6 can only send the whole array: the buffer is as long as it
+            if (_buffer == null || _buffer.count != Splats.Length)
+#endif
             {
                 _buffer?.Release();
+#if KKS
                 _buffer = new ComputeBuffer(Mathf.NextPowerOfTwo(Mathf.Max(4096, Count)), 64);
+#else
+                _buffer = new ComputeBuffer(Splats.Length, 64);
+#endif
             }
+#if KKS
             _buffer.SetData(Splats, 0, 0, Count);
+#else
+            // Unity 5.6 sends the whole array
+            _buffer.SetData(Splats);
+#endif
         }
 
         /// <summary>The studio camera, kept ready: the command buffer on it, its depth texture on.</summary>
@@ -318,12 +332,21 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             {
                 var x = _batches[b];
                 if (x.N == 0) continue;
+#if KKS
                 if (x.Buf == null || x.Buf.count < x.N)
                 {
                     x.Buf?.Release();
                     x.Buf = new ComputeBuffer(Mathf.NextPowerOfTwo(Mathf.Max(1024, x.N)), 64);
                 }
                 x.Buf.SetData(x.S, 0, 0, x.N);
+#else
+                if (x.Buf == null || x.Buf.count != x.S.Length)
+                {
+                    x.Buf?.Release();
+                    x.Buf = new ComputeBuffer(x.S.Length, 64);
+                }
+                x.Buf.SetData(x.S);
+#endif
                 if (x.Field == null) x.Field = new Material(_field) { hideFlags = HideFlags.HideAndDontSave };
                 if (x.Comp == null) x.Comp = new Material(_composite) { hideFlags = HideFlags.HideAndDontSave };
             }
