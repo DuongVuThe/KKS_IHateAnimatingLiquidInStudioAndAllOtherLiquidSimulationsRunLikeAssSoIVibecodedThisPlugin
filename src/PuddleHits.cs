@@ -1,3 +1,4 @@
+// Open source under the GNU GPL, version 3, with extra permissions: see LICENSE and LICENSE-EXTRA.md
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -72,6 +73,22 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
 
         /// <summary>Timeline jumped, or the picture stood still: nothing it sees next is a movement.</summary>
         public void Forget() { _run += 2; }
+
+        /// <summary>
+        /// 0.20.0: its shape was painted on: what stands in the new water is there already, it does not fall in. `moved`:
+        /// the cells lie elsewhere now.
+        /// </summary>
+        private void Settle(bool moved)
+        {
+            _quiet = true;
+            _hadOcc = false;
+            if (!moved) return;
+            Forget();
+            for (int n = 0; n < _nWas; n++) if (_cellsWas[n] < _covWas.Length) _covWas[_cellsWas[n]] = 0f;
+            _nWas = 0;
+        }
+
+        private bool _quiet;
 
         /// <summary>What crosses the water in this frame, how fast, and what that does. `dt`: 0 = the picture stands still.</summary>
         public void Hits(GooSystem sys, float dt)
@@ -244,6 +261,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 // only going through: no cell is left again afterwards
                 if (thru > now) came = Mathf.Max(came, thru - _covWas[i]);
                 _cov[i] = now;
+                if (_quiet) continue;
                 Raise(i, came, v, c, strength, cap);
                 if (came <= 0f || v <= v0 || amount <= 0f) continue;
                 // out of the water it pulls some along, but throws less than what goes in or across
@@ -254,8 +272,9 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             for (int n = 0; n < _nWas; n++)
             {
                 int i = _cellsWas[n];
-                if (_in[i] == 0) { Raise(i, -_covWas[i], _speed[i], c, strength, cap); _covWas[i] = 0f; }
+                if (_in[i] == 0) { if (!_quiet) Raise(i, -_covWas[i], _speed[i], c, strength, cap); _covWas[i] = 0f; }
             }
+            _quiet = false;
             for (int n = 0; n < _nCells; n++) { int i = _cells[n]; _in[i] = 0; _covWas[i] = _cov[i]; }
             var t = _cells; _cells = _cellsWas; _cellsWas = t;
             _nWas = _nCells; _nCells = 0;
@@ -366,6 +385,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         {
             _nShore = 0;
             if (!Round) return;
+            if (Painted) { PaintedShore(); return; }
             for (int j = 0; j < Nz; j++)
                 for (int i = 0; i < Nx; i++)
                 {
@@ -376,6 +396,22 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                     for (int k = 0; k < 5; k++) { float m = 0.5f * (a + b); if (Inside(x / m, z / m)) b = m; else a = m; }
                     if (_nShore >= _shore.Length) { System.Array.Resize(ref _shore, _nShore * 2 + 256); System.Array.Resize(ref _shoreBy, _shore.Length); }
                     float by = (0.5f * (a + b) - ShoreFrom) / (1f - ShoreFrom);
+                    _shore[_nShore] = j * Nx + i; _shoreBy[_nShore++] = by * by;
+                }
+        }
+
+        /// <summary>A painted shape's rim: as wide a share of the way to its deepest place.</summary>
+        private void PaintedShore()
+        {
+            var s = E.Shape;
+            _shoreWide = (1f - ShoreFrom) * s.Wide;
+            for (int j = 0; j < Nz; j++)
+                for (int i = 0; i < Nx; i++)
+                {
+                    float d = s.At((i + 0.5f) * _dx - Hx, (j + 0.5f) * _dz - Hz);
+                    if (d <= 0f || d >= _shoreWide) continue;
+                    if (_nShore >= _shore.Length) { System.Array.Resize(ref _shore, _nShore * 2 + 256); System.Array.Resize(ref _shoreBy, _shore.Length); }
+                    float by = 1f - d / _shoreWide;
                     _shore[_nShore] = j * Nx + i; _shoreBy[_nShore++] = by * by;
                 }
         }
@@ -402,7 +438,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             _sharp = 0.3f * d;
             if (_rowMost.Length != Nz) _rowMost = new float[Nz];
             if (_hn.Length != H.Length) _hn = new float[H.Length];
-            float shore = 4.5f * c * h / ((1f - ShoreFrom) * Mathf.Min(Hx, Hz));
+            float shore = 4.5f * c * h / (Painted ? _shoreWide : (1f - ShoreFrom) * Mathf.Min(Hx, Hz));
             for (int s = 0; s < subs; s++)
             {
                 ParallelFor.Run(Nz - 2, _deepRows ?? (_deepRows = DeepRows), 16);

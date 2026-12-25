@@ -1,3 +1,4 @@
+// Open source under the GNU GPL, version 3, with extra permissions: see LICENSE and LICENSE-EXTRA.md
 // Draws the splats into the field the composite cuts.
 //   pass 0  nearest goo per pixel (strings)      RFloat, min
 //   pass 1  field of the strings                 ARGBHalf, add: density, density*white, density*depth, hole

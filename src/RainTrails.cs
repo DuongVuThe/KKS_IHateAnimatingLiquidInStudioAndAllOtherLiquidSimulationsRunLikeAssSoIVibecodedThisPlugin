@@ -1,3 +1,4 @@
+// Open source under the GNU GPL, version 3, with extra permissions: see LICENSE and LICENSE-EXTRA.md
 using UnityEngine;
 using UnityEngine.Rendering;
 

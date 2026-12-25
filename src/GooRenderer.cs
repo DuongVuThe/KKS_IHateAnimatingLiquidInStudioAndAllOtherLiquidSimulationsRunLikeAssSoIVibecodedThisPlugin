@@ -1,3 +1,4 @@
+// Open source under the GNU GPL, version 3, with extra permissions: see LICENSE and LICENSE-EXTRA.md
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
@@ -100,6 +101,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
 
         /// <summary>0.10.0: the shader puddles are drawn with (null: not in the bundle).</summary>
         public Shader PuddleShader;
+        /// <summary>0.20.0: the same for puddles with a Draw order of their own.</summary>
+        public Shader PuddleLate;
         public Shader RainTrailShader;
         /// <summary>0.11.0: rain's splash pictures and wet patches, and the pictures they are cut from.</summary>
         public Shader RainSplashShader, WetPatchShader;
@@ -135,6 +138,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                         // 0.10.0: the water of a puddle source
                         var pu = bundle.LoadAsset<Shader>("GooPuddle");
                         PuddleShader = pu != null && pu.isSupported ? pu : null;
+                        var pl2 = bundle.LoadAsset<Shader>("GooPuddleLate");
+                        PuddleLate = pl2 != null && pl2.isSupported ? pl2 : null;
                         if (PuddleShader == null) GooPlugin.Log.LogWarning("The puddle shader did not load; puddles are not drawn");
                         var rt = bundle.LoadAsset<Shader>("GooRainTrail");
                         RainTrailShader = rt != null && rt.isSupported ? rt : null;
@@ -553,25 +558,55 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             if (placed) placer.Show(cam, rect, img, dep, Mathf.RoundToInt(k.Queue), depth);
         }
 
+        private Splat[] _rs;
+        private Matrix4x4 _rvp;
+        private float _rfx, _rfy;
+        private int _rn;
+        private readonly float[] _rx0 = new float[64], _ry0 = new float[64], _rx1 = new float[64], _ry1 = new float[64];
+        private System.Action<int, int> _rectPart;
+
+        /// <summary>The outermost places on the screen of some of the splats.</summary>
+        private unsafe void RectPart(int from, int to)
+        {
+            int at = System.Threading.Interlocked.Increment(ref _rn) - 1;
+            Matrix4x4 vp = _rvp;
+            float fx = _rfx, fy = _rfy;
+            float x0 = 1f, y0 = 1f, x1 = -1f, y1 = -1f;
+            fixed (Splat* s = _rs)
+                for (int i = from; i < to; i++)
+                {
+                    float px = s[i].pos.x, py = s[i].pos.y, pz = s[i].pos.z;
+                    float cw = vp.m30 * px + vp.m31 * py + vp.m32 * pz + vp.m33;
+                    if (cw < 0.01f) continue;
+                    float cx = (vp.m00 * px + vp.m01 * py + vp.m02 * pz + vp.m03) / cw;
+                    float cy = (vp.m10 * px + vp.m11 * py + vp.m12 * pz + vp.m13) / cw;
+                    float r = s[i].radius / cw;
+                    if (cx - r * fx < x0) x0 = cx - r * fx;
+                    if (cx + r * fx > x1) x1 = cx + r * fx;
+                    if (cy - r * fy < y0) y0 = cy - r * fy;
+                    if (cy + r * fy > y1) y1 = cy + r * fy;
+                }
+            _rx0[at] = x0; _ry0[at] = y0; _rx1[at] = x1; _ry1[at] = y1;
+        }
+
         /// <summary>The part of the screen the goo is in, 0..1; false when none of it is in view.</summary>
         private bool ScreenRect(Camera cam, Splat[] splats, int count, out Vector4 rect)
         {
             Matrix4x4 vp = cam.projectionMatrix * cam.worldToCameraMatrix;
             float fy = Mathf.Abs(cam.projectionMatrix.m11), fx = Mathf.Abs(cam.projectionMatrix.m00);
+            // 0.20.1: by several threads (4 ms of a big burst's frame in KK); the outermost of the outermost is the same
+            _rs = splats; _rvp = vp; _rfx = fx; _rfy = fy;
+            _rn = 0;
+            ParallelFor.Run(count, _rectPart ?? (_rectPart = RectPart), 512);
             float x0 = 1f, y0 = 1f, x1 = -1f, y1 = -1f;
-            for (int i = 0; i < count; i++)
+            for (int k = 0; k < _rn; k++)
             {
-                Vector3 p = splats[i].pos;
-                float cw = vp.m30 * p.x + vp.m31 * p.y + vp.m32 * p.z + vp.m33;
-                if (cw < 0.01f) continue;
-                float cx = (vp.m00 * p.x + vp.m01 * p.y + vp.m02 * p.z + vp.m03) / cw;
-                float cy = (vp.m10 * p.x + vp.m11 * p.y + vp.m12 * p.z + vp.m13) / cw;
-                float r = splats[i].radius / cw;
-                if (cx - r * fx < x0) x0 = cx - r * fx;
-                if (cx + r * fx > x1) x1 = cx + r * fx;
-                if (cy - r * fy < y0) y0 = cy - r * fy;
-                if (cy + r * fy > y1) y1 = cy + r * fy;
+                if (_rx0[k] < x0) x0 = _rx0[k];
+                if (_rx1[k] > x1) x1 = _rx1[k];
+                if (_ry0[k] < y0) y0 = _ry0[k];
+                if (_ry1[k] > y1) y1 = _ry1[k];
             }
+            _rs = null;
             x0 = Mathf.Clamp(x0, -1f, 1f); x1 = Mathf.Clamp(x1, -1f, 1f);
             y0 = Mathf.Clamp(y0, -1f, 1f); y1 = Mathf.Clamp(y1, -1f, 1f);
             rect = new Vector4(x0 * 0.5f + 0.5f, y0 * 0.5f + 0.5f, x1 * 0.5f + 0.5f, y1 * 0.5f + 0.5f);

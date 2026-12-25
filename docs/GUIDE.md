@@ -77,6 +77,8 @@ Goo always lands on the floor too, unless you switch **Floor** off on the Surfac
 
 Each page has sections that fold when you click their title. **Reset** in a title puts that section back to its defaults.
 
+Drag the title to move the window. Drag the triangle in the bottom right corner to make it larger or smaller.
+
 ### A slider row
 
 ![A slider row](media/w_slider.png)
@@ -190,6 +192,7 @@ These strings are simulated. If the two places stay apart, a string sags and may
 | **Juice strand** | A crooked strand that ends in a drop |
 | **Juice around** | One click makes strands in all directions |
 | **Erase** | Takes goo away. **Only this source** leaves the goo of other sources |
+| **Puddle** | Real water in the shape you draw. See [Paint a puddle](#paint-a-puddle) |
 | **Two points** | See [Strings](#between-two-points-you-click) |
 
 - **Size:** turn the mouse wheel over the surface.
@@ -230,7 +233,36 @@ The faster something hits the water, the higher the waves. A hard hit splashes.
 - **Size X** and **Size Z** set its size.
 - **Puddle** has an uneven, rounded edge. For a bath choose **Rectangle** and lay it over the tub.
 - **Depth** makes waves faster and higher. With 0 it is a flat film.
+- **Splash amount** is how much water a hard hit throws up. 0 is none.
 - **CALM** stops the ripples at once.
+
+### Paint a puddle
+
+![Painting a puddle, a second stroke that joins it, and a ball dropped in](media/paintpuddle.gif)
+
+Draw the water with the brush instead of setting a size. You don't need a source or a folder first.
+
+1. On the **Surfaces** page, in the **PAINT** section, switch on **Paint with the left mouse button** and choose **Puddle**.
+2. Draw on the floor. The first stroke makes a puddle and a folder for it, and the window opens its **Puddle** page.
+3. Draw more. Strokes that touch become one piece of water.
+4. Switch the brush off. On the **Surfaces** page add what should make waves.
+
+![The Puddle page of a painted puddle](media/w_paintpuddle.png)
+
+| | |
+|---|---|
+| **1** | **Painted**: the shape is the one you draw. Click it on any puddle source to draw that one |
+| **2** | The brush for this puddle, on or off |
+| **3** | **Add water** and **Rub out**. **Another puddle** starts a new one with the next stroke, with its own level and settings |
+| **4** | **Brush size**, or turn the mouse wheel over the surface |
+| **5** | **Undo stroke** (or **Ctrl+Z**), and **Clear shape** |
+
+- **On an item:** first add it on the **Surfaces** page of the source you have open. Water stays level, so it needs a fairly flat place: a table works, a wall doesn't.
+- **Move it:** move or turn the puddle's folder in the Workspace. Put the folder under an item and the water goes along.
+- **Erase** in the PAINT section cuts painted water too.
+- **Uneven edge** makes the edge less smooth. With 0 it follows your brush exactly.
+
+> **The water doesn't show on an item.** Studio's own basic shapes are drawn very late, over the water. Painting on them sets this right by itself. If you move a puddle onto one later, raise **Draw order** on the **Puddle** page until the water shows.
 
 ## 9. Bubbles
 
@@ -337,6 +369,7 @@ Your own presets are kept in `BepInEx/config`, in `StringGoo.presets.txt` and `S
 | Goo falls through an item or character | Select it and press **Add selected** on the **Surfaces** page. Each source has its own list |
 | Goo comes out the wrong way | Click the **-Y** button on the **Source** page |
 | Goo lands in the air, or under the floor | Set **Floor height** on the **Surfaces** page |
+| A puddle on an item can't be seen | Raise **Draw order** on the **Puddle** page |
 | Goo shows in front of glass | Set **DRAW ORDER** to 3000 on the **Look** page |
 | Old goo disappears | The source reached **Max blobs** (Speed page), or goo reached its **Lifetime** (Shooting page) |
 | The camera doesn't turn | The brush is on. Hold **Ctrl** and drag, or switch it off |

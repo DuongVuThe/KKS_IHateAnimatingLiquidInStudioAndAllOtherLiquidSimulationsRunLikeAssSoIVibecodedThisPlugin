@@ -1,3 +1,4 @@
+// Open source under the GNU GPL, version 3, with extra permissions: see LICENSE and LICENSE-EXTRA.md
 // 0.7.0: puts goo made earlier this render (an image of it and its depth) into the scene at a material's render
 // queue, so it is sorted with everything else instead of drawn after it all.
 //   pass 0  the goo image over what is there (premultiplied)

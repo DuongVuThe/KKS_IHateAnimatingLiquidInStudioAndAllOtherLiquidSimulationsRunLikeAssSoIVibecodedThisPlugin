@@ -1,3 +1,4 @@
+// Open source under the GNU GPL, version 3, with extra permissions: see LICENSE and LICENSE-EXTRA.md
 // Cuts the field into goo with crisp rounded edges and shades it. Premultiplied, so alpha is right for
 // transparent captures. Draws only the part of the screen the goo is in (_GooRect, 0..1).
 Shader "StringGoo/Composite"

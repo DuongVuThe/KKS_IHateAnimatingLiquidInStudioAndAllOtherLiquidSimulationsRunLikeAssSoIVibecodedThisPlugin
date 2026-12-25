@@ -1,3 +1,4 @@
+// Open source under the GNU GPL, version 3, with extra permissions: see LICENSE and LICENSE-EXTRA.md
 // 0.14.0: the bubbles of BUBBLES: each a quad that faces the camera, shaded as a ball of clear liquid as it is drawn in
 // anime: nearly empty inside, a bright line along the edge, hard highlights, a soft dark line outside. A popping one is
 // only its ring, which widens and breaks into dashes and droplets.

@@ -1,3 +1,4 @@
+// Open source under the GNU GPL, version 3, with extra permissions: see LICENSE and LICENSE-EXTRA.md
 using System;
 using System.Collections.Generic;
 using System.Threading;
@@ -489,11 +490,31 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             return l > 1e-9f ? c / l : Vector3.up;
         }
 
+        /// <summary>The nearest triangle a ray goes through. By several threads (0.20.1): of two as near, the first one, as ever.</summary>
         public float Ray(Vector3 o, Vector3 d, out int tri, out Vector3 bary)
         {
             tri = -1; bary = Vector3.zero;
             float best = 1e9f;
-            for (int k = 0; k + 2 < T.Length; k += 3)
+            _ro = o; _rd = d; _rn = 0;
+            ParallelFor.Run(T.Length / 3, _rayPart ?? (_rayPart = RayPart), 1024);
+            for (int k = 0; k < _rn; k++)
+                if (_rt[k] < best || (_rt[k] == best && _rk[k] >= 0 && _rk[k] < tri)) { best = _rt[k]; tri = _rk[k]; bary = _rb[k]; }
+            return best;
+        }
+
+        private static Vector3 _ro, _rd;
+        private static int _rn;
+        private static readonly float[] _rt = new float[64];
+        private static readonly int[] _rk = new int[64];
+        private static readonly Vector3[] _rb = new Vector3[64];
+        private Action<int, int> _rayPart;
+
+        private void RayPart(int from, int to)
+        {
+            int at = Interlocked.Increment(ref _rn) - 1, tri = -1;
+            Vector3 o = _ro, d = _rd, bary = Vector3.zero;
+            float best = 1e9f;
+            for (int k = 3 * from; k < 3 * to; k += 3)
             {
                 Vector3 a = V[T[k]], e1 = V[T[k + 1]] - a, e2 = V[T[k + 2]] - a;
                 Vector3 p = Vector3.Cross(d, e2);
@@ -510,7 +531,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 if (t <= 0.01f || t >= best) continue;
                 best = t; tri = k; bary = new Vector3(1f - u - v, u, v);
             }
-            return best;
+            _rt[at] = best; _rk[at] = tri; _rb[at] = bary;
         }
     }
 

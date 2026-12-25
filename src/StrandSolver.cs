@@ -1,3 +1,4 @@
+// Open source under the GNU GPL, version 3, with extra permissions: see LICENSE and LICENSE-EXTRA.md
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -21,6 +22,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         public Anchor At;
         public Vector3 N;
         public float Lift;                          // height over the skin
+        public bool Sinks;                          // onto the heap under it, which is lower (0.20.2)
         public float StuckT, Hang;
         public float Half;                          // half the lengths of its links
         public int Deg;
@@ -77,6 +79,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         public float Rest;
         public bool Alive, Web;
         public bool Sheet;                          // ties two fingers of a burst
+        public bool Jet;                            // of a stream on its way through the air (0.20.2)
         public float Hold;                          // seconds it cannot snap yet
         public float Over;                          // lying: seconds it has been too long or too thin
     }
@@ -292,7 +295,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 // out of the threads in the air first: they are straight, and soon gone
                 _spareKey[_spareN++] = len + 4f * off - (N[i].St == Ns.Free ? 0.02f : 0f) - 0.0001f * Mathf.Min(60f, N[i].Age);
             }
-            System.Array.Sort(_spareKey, _spare, 0, _spareN);
+            SortKeys.Sort(_spareKey, _spare, _spareN);
         }
 
         /// <summary>
@@ -688,7 +691,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 _key[n] = N[i].P.y;
                 _byHeight[n++] = i;
             }
-            System.Array.Sort(_key, _byHeight, 0, n);
+            SortKeys.Sort(_key, _byHeight, n);
             System.Array.Clear(_tension, 0, LCount);
             for (int k = 0; k < n; k++)
             {
@@ -789,7 +792,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                     float e = len - l.Rest;
                     if (a.Draw > 0f && b.Draw > 0f) continue;
                     // a string cannot be pushed, only pulled; a little push keeps it from folding into one point
-                    float k = e > 0f ? 0.8f : a.St == Ns.Free && b.St == Ns.Free ? 0.06f : 0f;
+                    // (a stream moves closer together where it slows down: pushed, it would fold up into a zigzag)
+                    float k = e > 0f ? 0.8f : a.St == Ns.Free && b.St == Ns.Free && !l.Jet ? 0.06f : 0f;
                     if (it == 0 && e > 0f) { a.Pull += e; b.Pull += e; }
                     d *= k * e / (len * ws);
                     if (wa > 0f) a.P += d * wa;
@@ -842,6 +846,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                     if (!_hitOk[i * 8 + s - 1])
                     {
                         if (Pool == null) continue;
+                        // in a big heap hundreds lie still on their strings: those look for its top every 4th step (0.20.2)
+                        if (((i + _stepNo) & 3) != 0 && Pool.AnyWide && n.V.sqrMagnitude < 0.04f) continue;
                         // resting on the end of its own string, with nothing above to hang from: it has come down
                         bool rests = n.V.sqrMagnitude < 0.01f && n.Age > 0.3f && !Hangs(i);
                         if ((n.V.y >= 0f && !rests) || !Pool.Top(at, rests ? r + 0.025f : r, out hit)) continue;
@@ -1071,6 +1077,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 float len = (b.P - a.P).magnitude;
                 float e = len - l.Rest;
                 bool bothStuck = a.St != Ns.Free && b.St != Ns.Free;
+                if (l.Jet && (a.St != Ns.Free || b.St != Ns.Free)) l.Jet = false;       // it has come down
                 if (a.Draw > 0f && b.Draw > 0f) l.Rest = len;
                 else if (e > 0f)
                 {
@@ -1090,7 +1097,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 {
                     // slack draws in, slowly: that is what rounds a broken end into a bead
                     float ends = (a.Deg == 1 || b.Deg == 1) ? 2.2f : 0.35f;
-                    l.Rest += e * Mathf.Clamp01(ends * dt);
+                    l.Rest += l.Jet ? e : e * Mathf.Clamp01(ends * dt);
                     if (a.Deg == 1 || b.Deg == 1) l.Rest *= 1f - 0.25f * dt;
                 }
                 else l.Rest = len;
@@ -1224,7 +1231,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 N[m].StuckT = Mathf.Min(N[ia].StuckT, N[ib].StuckT);
             }
             float rest = L[i].Rest * 0.5f;
-            bool web = L[i].Web;
+            bool web = L[i].Web, jet = L[i].Jet;
             // in a string without physics the new links hold as the one before them did: they may have their turn in this same
             // step, before Ties, and a thin string was cut there (0.19.2). With physics that cut stays: it is what ends a
             // string that sags further and further, before it lies on the floor in a thousand blobs
@@ -1232,6 +1239,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             KillLink(i);
             int la = NewLink(ia, m, rest, web), lb = NewLink(m, ib, rest, web);
             if (hold > 0f) { if (la >= 0) L[la].Hold = hold; if (lb >= 0) L[lb].Hold = hold; }
+            if (jet) { if (la >= 0) L[la].Jet = true; if (lb >= 0) L[lb].Jet = true; }
         }
 
         // ------------------------------------------------------------------ strings with a set length
@@ -1481,6 +1489,22 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                         if (N[i].St != Ns.Stuck) continue;
                     }
                 }
+
+                // the heap it stood on has spread, or was never that high: it comes down with it (0.20.2)
+                if (n.Lift > 0.01f && Pool != null && (n.Sinks || ((i + _stepNo) & 3) == 0))
+                {
+                    float under = Mathf.Max(0.85f * Pool.HeightAt(n.P - Rise(ref n), n.N, out _, out _), Mathf.Min(0.004f, 0.35f * n.R));
+                    if (n.Lift < under + (n.Sinks ? 0.002f : 0.01f)) n.Sinks = false;
+                    else
+                    {
+                        n.Sinks = true;
+                        Vector3 foot = n.P - Rise(ref n);
+                        n.Lift -= Mathf.Min(1.5f, 8f * (n.Lift - under)) * dt;
+                        n.P = foot + Rise(ref n);
+                        n.O = n.P;
+                    }
+                }
+                else n.Sinks = false;
 
                 // a bit too short to be a string gathers into one drop
                 if (n.Back <= 0f && n.Deg == 1 && !n.Paint && n.StuckT > 1.2f && Bit(i, 4f * p[(int)Pm.Thickness])) n.Back = 1f;

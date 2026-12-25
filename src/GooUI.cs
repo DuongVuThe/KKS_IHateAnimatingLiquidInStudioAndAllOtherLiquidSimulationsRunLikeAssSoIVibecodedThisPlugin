@@ -1,3 +1,4 @@
+// Open source under the GNU GPL, version 3, with extra permissions: see LICENSE and LICENSE-EXTRA.md
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -5,6 +6,10 @@ using UnityEngine;
 
 namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIVibecodedThisPlugin
 {
+    // 0.20.1: GUILayout without its garbage
+    using GUILayout = Lay;
+    using static Lay;
+
     /// <summary>
     /// What the window is drawn with, after BubbleBody's window: a solid dark window, warm headings, sections that fold
     /// (remembered in the config), number boxes that keep what is being typed, a "?" per row, two-click confirms.
@@ -14,6 +19,9 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         public static readonly Color Gold = new Color(1f, 0.85f, 0.6f);
         public static GUIStyle Win, Head, Dim, Wrap, Warn, TabOn, TabOff, PillOn, PillOff, Changed, FoldHead, EditBox;
         private static Texture2D _white;
+        /// <summary>The triangle in the window's lower right corner (0.20.3); drawn at this size, pixel by pixel.</summary>
+        public static Texture2D Corner;
+        public const int CornerSize = 28;
 
         public static void Styles()
         {
@@ -30,6 +38,11 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             _white = new Texture2D(1, 1) { hideFlags = HideFlags.HideAndDontSave };
             _white.SetPixel(0, 0, Color.white);
             _white.Apply();
+            Corner = new Texture2D(CornerSize, CornerSize, TextureFormat.ARGB32, false) { hideFlags = HideFlags.HideAndDontSave, wrapMode = TextureWrapMode.Clamp };
+            for (int y = 0; y < CornerSize; y++)
+                for (int x = 0; x < CornerSize; x++)
+                    Corner.SetPixel(x, y, new Color(1f, 1f, 1f, x > y ? 1f : x == y ? 0.5f : 0f));     // row 0 is the lowest
+            Corner.Apply();
             Win = new GUIStyle(GUI.skin.window);
             Win.normal.background = bg; Win.onNormal.background = bg;
             Win.normal.textColor = Color.white; Win.onNormal.textColor = Color.white;
@@ -72,7 +85,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             if (_msg == "" || age > 6f) { GUILayout.Label(" ", Dim, GUILayout.Height(20f)); return; }
             Color was = GUI.color;
             GUI.color = new Color(was.r, was.g, was.b, was.a * Mathf.Clamp01((6f - age) / 1.5f));
-            GUILayout.Label(new GUIContent(_msg, _msg), Dim, GUILayout.Height(20f));
+            GUILayout.Label(C(_msg, _msg), Dim, GUILayout.Height(20f));
             GUI.color = was;
         }
 
@@ -130,14 +143,15 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         public static bool Fold(string title, string what = null, Action extra = null)
         {
             EndFold();
-            string key = Page + "/" + title;
-            bool open = !Closed.Contains(key) && !(Array.IndexOf(ClosedAtFirst, title) >= 0 && !Closed.Contains("seen:" + key));
-            if (ForceAll >= 0) { open = ForceAll == 1; SetOpen(key, open); }
+            string key = J(Page, "/", title);
+            bool open = !Closed.Contains(key) && !(Array.IndexOf(ClosedAtFirst, title) >= 0 && !Closed.Contains(J("seen:", key)));
+            if (ForceAll >= 0) { open = ForceAll == 1; SetOpen(key, open); GUIUtility.keyboardControl = 0; }
+            // the rows of a closed section are not drawn: the boxes below get other numbers, so none stays being typed in
             // a click is applied at the next layout pass (this event's layout was made with it as it was)
-            if (Event.current.type == EventType.Layout && _flip.Remove(key)) { open = !open; SetOpen(key, open); }
+            if (Event.current.type == EventType.Layout && _flip.Remove(key)) { open = !open; SetOpen(key, open); GUIUtility.keyboardControl = 0; }
             GUILayout.Space(6f);
             GUILayout.BeginHorizontal();
-            if (GUILayout.Button(new GUIContent((open ? "▼  " : "►  ") + title, open ? "Fold this section" : "Unfold this section"), FoldHead)) _flip.Add(key);
+            if (GUILayout.Button(C(J(open ? "▼  " : "►  ", title), open ? "Fold this section" : "Unfold this section"), FoldHead)) _flip.Add(key);
             GUILayout.FlexibleSpace();
             if (extra != null) extra();
             GUILayout.EndHorizontal();
@@ -167,13 +181,33 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         /// <summary>A box to type a value into: what is typed stays while it has the focus ("-", "0."). min, max: what would break something, not the slider's ends.</summary>
         public static float Number(string key, float val, float min, float max, string fmt)
         {
-            string ctl = "sgn_" + key;
-            string shown = val.ToString(fmt, CultureInfo.InvariantCulture);
+            string shown;
+            Typed(key, val, fmt, out shown);
+            string t = GUILayout.TextField(shown, GUILayout.Width(58f));
+            return Taken(key, val, min, max, shown, t);
+        }
+
+        /// <summary>The same at a place of its own (Lay.Row).</summary>
+        public static float Number(Rect at, string key, float val, float min, float max, string fmt)
+        {
+            string shown;
+            Typed(key, val, fmt, out shown);
+            string t = GUI.TextField(at, shown);
+            return Taken(key, val, min, max, shown, t);
+        }
+
+        private static void Typed(string key, float val, string fmt, out string shown)
+        {
+            string ctl = J("sgn_", key);
+            shown = N(val, fmt);
             string buf;
-            if (GUI.GetNameOfFocusedControl() == ctl && _typed.TryGetValue(key, out buf)) shown = buf;
+            if (Focused == ctl && _typed.TryGetValue(key, out buf)) shown = buf;
             else _typed.Remove(key);
             GUI.SetNextControlName(ctl);
-            string t = GUILayout.TextField(shown, GUILayout.Width(58f));
+        }
+
+        private static float Taken(string key, float val, float min, float max, string shown, string t)
+        {
             if (t == shown) return val;
             _typed[key] = t;
             float f;
@@ -185,12 +219,21 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         {
             if (string.IsNullOrEmpty(help)) { GUILayout.Space(26f); return false; }
             bool open = _helpOpen.Contains(key);
-            if (GUILayout.Button(new GUIContent("?", help), open ? PillOn : PillOff, GUILayout.Width(22f)))
-            {
-                if (open) _helpOpen.Remove(key); else _helpOpen.Add(key);
-                open = !open;
-            }
-            return open;
+            return Help(key, open, GUILayout.Button(C("?", help), open ? PillOn : PillOff, GUILayout.Width(22f)));
+        }
+
+        public static bool HelpButton(Rect at, string key, string help)
+        {
+            if (string.IsNullOrEmpty(help)) return false;
+            bool open = _helpOpen.Contains(key);
+            return Help(key, open, GUI.Button(at, C("?", help), open ? PillOn : PillOff));
+        }
+
+        private static bool Help(string key, bool open, bool pressed)
+        {
+            if (!pressed) return open;
+            if (open) _helpOpen.Remove(key); else _helpOpen.Add(key);
+            return !open;
         }
 
         private static string _sure;
@@ -199,7 +242,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         public static bool Sure(string key, string label, string tip, float width)
         {
             bool asking = _sure == key;
-            if (!GUILayout.Button(new GUIContent(asking ? "Sure?" : label, tip), asking ? PillOn : PillOff, GUILayout.Width(asking ? Mathf.Max(width, 50f) : width))) return false;
+            if (!GUILayout.Button(C(asking ? "Sure?" : label, tip), asking ? PillOn : PillOff, GUILayout.Width(asking ? Mathf.Max(width, 50f) : width))) return false;
             if (!asking) { _sure = key; return false; }
             _sure = null;
             return true;

@@ -1,3 +1,4 @@
+// Open source under the GNU GPL, version 3, with extra permissions: see LICENSE and LICENSE-EXTRA.md
 using System.IO;
 using UnityEditor;
 using UnityEngine;
@@ -54,6 +55,7 @@ public static class BuildStringGoo
         Load("GooComposite");
         Load("GooPlace");
         Load("GooPuddle");
+        Load("GooPuddleLate");
         Load("GooRainTrail");
         Load("GooRainSplash");
         Load("GooWetPatch");
@@ -64,7 +66,7 @@ public static class BuildStringGoo
         var b = new AssetBundleBuild
         {
             assetBundleName = "stringgoo.unity3d",
-            assetNames = new[] { Dir + "GooField.shader", Dir + "GooComposite.shader", Dir + "GooPlace.shader", Dir + "GooPuddle.shader", Dir + "GooRainTrail.shader", Dir + "GooRainSplash.shader", Dir + "GooWetPatch.shader", Dir + "GooBubble.shader", Dir + "RainAtlas.png" },
+            assetNames = new[] { Dir + "GooField.shader", Dir + "GooComposite.shader", Dir + "GooPlace.shader", Dir + "GooPuddle.shader", Dir + "GooPuddleLate.shader", Dir + "GooRainTrail.shader", Dir + "GooRainSplash.shader", Dir + "GooWetPatch.shader", Dir + "GooBubble.shader", Dir + "RainAtlas.png" },
         };
         PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.StandaloneWindows64, false);
         PlayerSettings.SetGraphicsAPIs(BuildTarget.StandaloneWindows64, new[] { GraphicsDeviceType.Direct3D11 });

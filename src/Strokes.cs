@@ -1,3 +1,4 @@
+// Open source under the GNU GPL, version 3, with extra permissions: see LICENSE and LICENSE-EXTRA.md
 using System.Collections.Generic;
 using HarmonyLib;
 using UnityEngine;
@@ -21,6 +22,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             public int Id, Made;
             public string What;
             public GooPair Pair;
+            public bool Water;                                  // it changed the shape of painted puddles
+            public Emitter Puddle, From;                        // the puddle source it made, and the source selected before
             public readonly List<Blob> Blobs = new List<Blob>();
             public readonly List<Lump> Lumps = new List<Lump>();
             public readonly List<Cut> Cuts = new List<Cut>();
@@ -49,6 +52,27 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
 
         public void Made(GooPair p) { if (_now != null) _now.Pair = p; }
 
+        /// <summary>The number of the open stroke; 0: none is open.</summary>
+        public int NowId => _now != null ? _now.Id : 0;
+        /// <summary>0.20.0: the open stroke painted or rubbed out water.</summary>
+        public void Water() { if (_now != null) _now.Water = true; }
+        /// <summary>0.20.0: the open stroke began a puddle, a source on a folder of its own.</summary>
+        public void Puddle(Emitter made, Emitter from) { if (_now != null) { _now.Puddle = made; _now.From = from; _now.Water = true; } }
+        /// <summary>The source that was selected before the puddle that Undo just took away was made.</summary>
+        public Emitter Back;
+
+        /// <summary>The puddle a stroke made goes with the stroke, and its folder, unless something else is on that now.</summary>
+        private static void Unmake(GooSystem sys, Emitter e)
+        {
+            if (!sys.Emitters.Contains(e) || e.Shape.Dabs.Count > 0) return;
+            var folder = Place.Lookup(e.Src.Key) as Studio.OCIFolder;
+            int key = e.Src.Key;
+            sys.RemoveEmitter(e);
+            if (folder == null || folder.name != e.Name || folder.treeNodeObject == null || folder.treeNodeObject.childCount > 0) return;
+            foreach (var o in sys.Emitters) if (o.Src.Key == key || o.Second.Key == key) return;
+            Studio.Studio.DeleteNode(folder.treeNodeObject);
+        }
+
         /// <summary>The stroke is done. One that did nothing is not kept.</summary>
         public void End(StrandSolver S)
         {
@@ -56,7 +80,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             var s = _now;
             _now = null;
             if (s == null) return;
-            if (S.StrokeMade == s.Made && s.Pair == null && s.Blobs.Count == 0 && s.Lumps.Count == 0 && s.Pairs.Count == 0) return;
+            if (S.StrokeMade == s.Made && s.Pair == null && s.Blobs.Count == 0 && s.Lumps.Count == 0 && s.Pairs.Count == 0 && !s.Water) return;
             _done.Add(s);
             if (_done.Count > Most) _done.RemoveAt(0);
         }
@@ -106,12 +130,15 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         {
             var S = sys.Strands;
             End(S);
+            Back = null;
             if (_done.Count == 0) return null;
             var s = _done[_done.Count - 1];
             _done.RemoveAt(_done.Count - 1);
             if (s.Pair != null && sys.Pairs.List.Contains(s.Pair)) sys.Pairs.Remove(sys, s.Pair);
             for (int i = 0; i < S.NCount; i++) if (S.N[i].Stroke == s.Id) S.KillNode(i);
             for (int i = 0; i < sys.Pools.Count; i++) if (sys.Pools.A[i].Alive && sys.Pools.A[i].Stroke == s.Id) sys.Pools.Kill(i);
+            if (s.Water) foreach (var e in sys.Emitters) e.Shape.Undo(s.Id);
+            if (s.Puddle != null) { Back = s.From; Unmake(sys, s.Puddle); }
             foreach (int id in s.Pairs) { var p = sys.Pairs.ById(id); if (p != null) p.JoinAll = true; }
             S.DropDead();
             if (s.Blobs.Count > 0) PutBack(sys, s);

@@ -1,3 +1,4 @@
+// Open source under the GNU GPL, version 3, with extra permissions: see LICENSE and LICENSE-EXTRA.md
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
@@ -67,6 +68,17 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             // 0.13.0: the movements fade bursts are keyed from (a line each: the source's id, then the setup)
             var strokes = sys.Emitters.Where(e => e.Strokes.IsSet).Select(e => e.Id.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\t" + e.Strokes.Write()).ToArray();
             if (strokes.Length > 0) data.data["strokes"] = string.Join("\n", strokes);
+            // 0.20.0: the shapes of painted puddles: the source's id, then the brush's touches
+            var shapes = sys.Emitters.Where(e => e.Shape.HasWater).ToList();
+            if (shapes.Count > 0)
+                using (var ms = new MemoryStream())
+                using (var w = new BinaryWriter(ms))
+                {
+                    w.Write(shapes.Count);
+                    foreach (var e in shapes) { var b = e.Shape.Write(); w.Write(e.Id); w.Write(b.Length); w.Write(b); }
+                    w.Flush();
+                    data.data["puddles"] = ms.ToArray();
+                }
             data.data["goo"] = sys.SaveState();
             if (sys.Rec.Ready && sys.Rec.SaveInScene)
             {
@@ -208,6 +220,20 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                     var s = StrokeSetup.Read(line.Substring(tab + 1), map);
                     if (e != null && s != null) e.Strokes = s;
                 }
+            object pu;
+            if (data.data.TryGetValue("puddles", out pu) && pu is byte[])
+                try
+                {
+                    using (var r = new BinaryReader(new MemoryStream((byte[])pu)))
+                        for (int i = r.ReadInt32(); i > 0; i--)
+                        {
+                            int id = r.ReadInt32(), at;
+                            var b = r.ReadBytes(r.ReadInt32());
+                            var e = ids.TryGetValue(id, out at) ? sys.ById(at) : null;
+                            if (e != null) e.Shape.Read(b);
+                        }
+                }
+                catch (System.Exception ex) { GooPlugin.Log.LogError("Could not read the painted puddles: " + ex); }
             if (import) return;
             object goo, rec, recm;
             data.data.TryGetValue("goo", out goo);

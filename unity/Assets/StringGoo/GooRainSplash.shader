@@ -1,3 +1,4 @@
+// Open source under the GNU GPL, version 3, with extra permissions: see LICENSE and LICENSE-EXTRA.md
 // 0.11.0: a splash picture standing where a rain drop hit. Its four points all sit on that place; here they are spread
 // into a quad whose up is the surface's normal, turned about it to face the camera that draws it, the picture's
 // ground line on the place. Seen from straight above it fades out (the wet patch under it shows instead).

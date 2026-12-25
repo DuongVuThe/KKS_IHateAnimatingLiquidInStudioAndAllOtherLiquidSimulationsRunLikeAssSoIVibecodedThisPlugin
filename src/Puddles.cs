@@ -1,3 +1,4 @@
+// Open source under the GNU GPL, version 3, with extra permissions: see LICENSE and LICENSE-EXTRA.md
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -19,6 +20,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         public Vector3 C, Right, Fwd, Up;       // middle, its axes and its normal
         public bool Round;                      // 0.12.0: a puddle (an oval, its edge uneven), else a rectangle
         public float Corner;                    // a rectangle's rounded corners, m
+        public bool Painted;                    // 0.20.0: its shape is painted by hand (then Round is on too: its rim is shallow)
+        private float _boxX, _boxZ;                 // painted: where the box's middle is, from the source
         private const int RadN = 512;
         // a puddle's outline: its radius (1 = the oval of its sizes) at RadN + 1 angles round it
         private readonly float[] _rad = new float[RadN + 1];
@@ -52,10 +55,11 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
 
         public Puddle(Emitter e) { E = e; }
 
-        private static readonly int TexId = Shader.PropertyToID("_PudTex"), SizeId = Shader.PropertyToID("_PudSize"), ColId = Shader.PropertyToID("_PudCol"),
+        private static readonly int TexId = Shader.PropertyToID("_PudTex"), MaskId = Shader.PropertyToID("_PudMask"), SizeId = Shader.PropertyToID("_PudSize"), ColId = Shader.PropertyToID("_PudCol"),
             ParId = Shader.PropertyToID("_PudPar"), ShapeId = Shader.PropertyToID("_PudShape"), H0 = Shader.PropertyToID("_PudH0"), H1 = Shader.PropertyToID("_PudH1"), H2 = Shader.PropertyToID("_PudH2"), W0 = Shader.PropertyToID("_PudW0"), W1 = Shader.PropertyToID("_PudW1"), W2 = Shader.PropertyToID("_PudW2"),
             IdleId = Shader.PropertyToID("_PudIdle"), DeepId = Shader.PropertyToID("_PudDeep"), TimeId = Shader.PropertyToID("_PudTime");
         private float _boxFor;
+        private int _queue = 3000;
 
         /// <summary>Where it is and how fine: from the source's item and its settings. False: nowhere this frame.</summary>
         public bool Place()
@@ -65,16 +69,27 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             E.Src.Frame(out r, out f);
             Right = r; Fwd = f; Up = -E.Src.Dir;
             C = E.Src.Pos;
+            bool was = Painted;
+            Painted = E.IsPainted;
+            if (Painted)
+            {
+                var s = E.Shape;
+                if (!s.Fit(E[Pm.PudUneven], Mathf.RoundToInt(E[Pm.PudSeed]))) return false;
+                // the box moved or grew: the waves stay where they are
+                if (was && _shapeOf == s && _shapeVer != -1 && Nx > 0 && (s.Hx != Hx || s.Hz != Hz || s.Cx != _boxX || s.Cz != _boxZ)) Move(s);
+                Hx = s.Hx; Hz = s.Hz; _boxX = s.Cx; _boxZ = s.Cz;
+                C += Right * _boxX + Fwd * _boxZ;
+                Round = true;
+            }
+            else
+            {
             Hx = 0.5f * E[Pm.PudX]; Hz = 0.5f * E[Pm.PudZ];
+            _boxX = _boxZ = 0f;
             Round = E[Pm.PudRound] > 0.5f;
+            }
             Corner = Round ? 0f : Mathf.Clamp01(E[Pm.PudCorner]) * Mathf.Min(Hx, Hz);
-            int most = Mathf.Clamp(Mathf.RoundToInt(E[Pm.PudDetail]), 32, 256);
-#if !KKS
-            // a mesh in KK (Unity 5.6) has 65,535 corners at most: 254 x 254, a square puddle of 253 cells a side
-            most = Mathf.Min(most, 253);
-#endif
-            int nx = Hx >= Hz ? most : Mathf.Max(8, Mathf.RoundToInt(most * Hx / Hz));
-            int nz = Hz >= Hx ? most : Mathf.Max(8, Mathf.RoundToInt(most * Hz / Hx));
+            int nx, nz;
+            Cells(Hx, Hz, out nx, out nz);
             if (nx != Nx || nz != Nz)
             {
                 Nx = nx; Nz = nz;
@@ -84,8 +99,101 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 _awake = true; _sent = false;
             }
             _dx = 2f * Hx / Nx; _dz = 2f * Hz / Nz;
-            Outline();
+            if (Painted) PaintedOutline(); else { _shapeVer = -1; Outline(); }
             return true;
+        }
+
+        /// <summary>How many cells it has each way.</summary>
+        private void Cells(float hx, float hz, out int nx, out int nz)
+        {
+            int most = Mathf.Clamp(Mathf.RoundToInt(E[Pm.PudDetail]), 32, 256);
+#if !KKS
+            // a mesh in KK (Unity 5.6) has 65,535 corners at most: 254 x 254, a square puddle of 253 cells a side
+            most = Mathf.Min(most, 253);
+#endif
+            nx = hx >= hz ? most : Mathf.Max(8, Mathf.RoundToInt(most * hx / hz));
+            nz = hz >= hx ? most : Mathf.Max(8, Mathf.RoundToInt(most * hz / hx));
+        }
+
+        // ------------------------------------------------------------------ painted (0.20.0)
+
+        private PuddleShape _shapeOf;
+        private int _shapeVer = -1;
+        private float _shapeUneven, _shapeHx, _shapeHz, _shapeCx, _shapeCz;
+        private int _shapeSeed, _shapeN;
+        private Texture2D _mask;
+        private byte[] _maskRaw = new byte[0];
+        private bool _maskSent;
+        private float _shoreWide = 0.05f;
+
+        /// <summary>The cells outside a painted shape, made again when it or the grid changed.</summary>
+        private void PaintedOutline()
+        {
+            var s = E.Shape;
+            int seed = Mathf.RoundToInt(E[Pm.PudSeed]), n = Nx * 7919 + Nz;
+            float un = E[Pm.PudUneven];
+            if (_shapeOf == s && _shapeVer == s.Version && _shapeUneven == un && _shapeSeed == seed && _shapeN == n && _shapeHx == Hx && _shapeHz == Hz && _shapeCx == _boxX && _shapeCz == _boxZ) return;
+            bool moved = _shapeOf != s || _shapeN != n || _shapeHx != Hx || _shapeHz != Hz || _shapeCx != _boxX || _shapeCz != _boxZ;
+            _shapeOf = s; _shapeVer = s.Version; _shapeUneven = un; _shapeSeed = seed; _shapeN = n;
+            _shapeHx = Hx; _shapeHz = Hz; _shapeCx = _boxX; _shapeCz = _boxZ;
+            Settle(moved);
+            // the oval or rectangle is worked out anew when it is that again
+            _shapeWas = new Vector4(-1, -1, -1, -1);
+            Outside();
+            _maskSent = false;
+        }
+
+        /// <summary>The waves that run now, put into the grid of a new box.</summary>
+        private void Move(PuddleShape s)
+        {
+            int nx, nz;
+            Cells(s.Hx, s.Hz, out nx, out nz);
+            var h = new float[nx * nz]; var p = new float[nx * nz];
+            if (_awake)
+            {
+                float dx = 2f * s.Hx / nx, dz = 2f * s.Hz / nz;
+                for (int j = 1; j < nz - 1; j++)
+                    for (int i = 1; i < nx - 1; i++)
+                    {
+                        float x = (s.Cx - s.Hx + (i + 0.5f) * dx - _boxX + Hx) * Nx / (2f * Hx) - 0.5f, z = (s.Cz - s.Hz + (j + 0.5f) * dz - _boxZ + Hz) * Nz / (2f * Hz) - 0.5f;
+                        if (!(x >= 0f && z >= 0f && x < Nx - 1 && z < Nz - 1)) continue;
+                        int a = (int)x, b = (int)z, k = b * Nx + a;
+                        x -= a; z -= b;
+                        h[j * nx + i] = (H[k] * (1f - x) + H[k + 1] * x) * (1f - z) + (H[k + Nx] * (1f - x) + H[k + Nx + 1] * x) * z;
+                        p[j * nx + i] = (Hp[k] * (1f - x) + Hp[k + 1] * x) * (1f - z) + (Hp[k + Nx] * (1f - x) + Hp[k + Nx + 1] * x) * z;
+                    }
+            }
+            Nx = nx; Nz = nz;
+            H = h; Hp = p;
+            _occ = new float[nx * nz]; _occWas = new float[nx * nz];
+            _hadOcc = false;
+            _sent = false;
+        }
+
+        /// <summary>The shape for the shader: how far inside each place is, and how deep.</summary>
+        private void Mask()
+        {
+            var s = E.Shape;
+            if (_maskSent && _mask != null) return;
+            if (_mask == null || _mask.width != s.Nx || _mask.height != s.Nz)
+            {
+                if (_mask != null) Object.Destroy(_mask);
+                _mask = new Texture2D(s.Nx, s.Nz, TextureFormat.RGFloat, false, true) { name = "StringGooPuddleShape", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear, hideFlags = HideFlags.HideAndDontSave };
+                _maskRaw = new byte[8 * s.Nx * s.Nz];
+            }
+            unsafe
+            {
+                int n = s.Nx * s.Nz;
+                fixed (float* d = s.D, w = s.Bowl)
+                fixed (byte* raw = _maskRaw)
+                {
+                    float* o = (float*)raw;
+                    for (int k = 0; k < n; k++) { o[2 * k] = d[k]; o[2 * k + 1] = w[k]; }
+                }
+            }
+            _mask.LoadRawTextureData(_maskRaw);
+            _mask.Apply(false, false);
+            _maskSent = true;
         }
 
         /// <summary>
@@ -132,7 +240,12 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             _h0 = new Vector4(m * amp[2], ph[2], m * amp[3], ph[3]);
             _h1 = new Vector4(m * amp[4], ph[4], m * amp[5], ph[5]);
             _h2 = new Vector4(m * amp[6], ph[6], scale, 0f);
-            // the cells outside it
+            Outside();
+        }
+
+        /// <summary>The cells outside its shape, and those of its shallow rim.</summary>
+        private void Outside()
+        {
             if (_outside.Length < Nx * Nz) _outside = new int[Nx * Nz];
             _nOutside = 0;
             for (int j = 0; j < Nz; j++)
@@ -164,6 +277,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         /// <summary>Is this point (on the plane, its own coordinates) inside the puddle?</summary>
         public bool Inside(float x, float z)
         {
+            if (Painted) return E.Shape.At(x, z) > 0f;
             if (Round)
             {
                 float u = x / Hx, v = z / Hz, rr = u * u + v * v;
@@ -180,6 +294,16 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             if (Corner <= 0f) return true;
             float qx = Mathf.Abs(x) - (Hx - Corner), qz = Mathf.Abs(z) - (Hz - Corner);
             return qx <= 0f || qz <= 0f || qx * qx + qz * qz <= Corner * Corner;
+        }
+
+        /// <summary>Is there water of a painted shape within r of this point?</summary>
+        public bool Near(float x, float z, float r)
+        {
+            if (Inside(x, z)) return true;
+            for (int k = 0; k < 16; k++)
+                for (float f = 0.5f; f < 1.1f; f += 0.5f)
+                    if (Inside(x + f * r * Mathf.Cos(0.3926991f * k), z + f * r * Mathf.Sin(0.3926991f * k))) return true;
+            return false;
         }
 
         /// <summary>A push down (or up, below 0) of `amount` m of water at a point, spread over about `radius` m.</summary>
@@ -389,13 +513,18 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 per = loop / Mathf.Max(1f, Mathf.Round(loop / per));
                 w = 6.2831853f / per;
             }
-            return new Vector4(Mathf.Cos(ang[n]), Mathf.Sin(ang[n]), k, w * clock + ph[n]);
+            // painted: the waves stand still over the ground when its box grows
+            float at = Painted ? (Mathf.Cos(ang[n]) * _boxX + Mathf.Sin(ang[n]) * _boxZ) * k : 0f;
+            return new Vector4(Mathf.Cos(ang[n]), Mathf.Sin(ang[n]), k, w * clock + ph[n] - at);
         }
 
         /// <summary>Its mesh, its material and this frame's heights.</summary>
-        public void Show(Shader shader, float clock, float loop)
+        public void Show(Shader shader, Shader late, float clock, float loop)
         {
             if (shader == null) return;
+            // 0.20.0: drawn elsewhere than at 3000 it looks at the screen as it is then, not as the puddles at 3000 saw it
+            int queue = Mathf.Clamp(Mathf.RoundToInt(E[Pm.PudQueue]), 2001, 5000);
+            if (queue != 3000 && late != null) shader = late;
             if (_go == null)
             {
                 _go = new GameObject("stringgoo_puddle") { layer = 10 };
@@ -412,6 +541,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 r.sharedMaterial = _mat;
             }
             if (!_go.activeSelf) _go.SetActive(true);
+            if (_mat.shader != shader) _mat.shader = shader;
+            if (_queue != queue) { _queue = queue; _mat.renderQueue = queue == 3000 ? -1 : queue; }
             if (_meshNx != Nx || _meshNz != Nz) Grid();
             _go.transform.position = C;
             _go.transform.rotation = Quaternion.LookRotation(Fwd, Up);
@@ -431,8 +562,9 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 _sent = true;
             }
             _mat.SetTexture(TexId, _tex);
-            _mat.SetVector(SizeId, new Vector4(Hx, Hz, E[Pm.PudEdge], Round ? 1f : 0f));
-            _mat.SetVector(ShapeId, new Vector4(Corner, E[Pm.PudReflect], E[Pm.PudSpec], 0f));
+            if (Painted) { Mask(); _mat.SetTexture(MaskId, _mask); }
+            _mat.SetVector(SizeId, new Vector4(Hx, Hz, E[Pm.PudEdge], Painted ? 2f : Round ? 1f : 0f));
+            _mat.SetVector(ShapeId, new Vector4(Corner, E[Pm.PudReflect], E[Pm.PudSpec], Painted && E[Pm.PudBottom] <= 0.5f ? 0.0025f : 0f));
             _mat.SetVector(H0, _h0); _mat.SetVector(H1, _h1); _mat.SetVector(H2, _h2);
             _mat.SetVector(ColId, new Vector4(E[Pm.ColR], E[Pm.ColG], E[Pm.ColB], E[Pm.Clear]));
             _mat.SetVector(ParId, new Vector4(E[Pm.RippleHeight], E[Pm.Refraction], 1f / Nx, 1f / Nz));
@@ -445,36 +577,38 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             _mat.SetVector(W2, Idle(2, clock, loop));
         }
 
+        private static readonly List<Vector3> _gv = new List<Vector3>();
+        private static readonly List<Vector2> _guv = new List<Vector2>();
+        private static readonly List<int> _gt = new List<int>();
+
         /// <summary>A grid over -1..1 (scaled to its size by the transform), its corners on the cells' middles.</summary>
         private void Grid()
         {
             _meshNx = Nx; _meshNz = Nz;
             int vx = Nx + 1, vz = Nz + 1;
-            var v = new Vector3[vx * vz];
-            var uv = new Vector2[vx * vz];
+            // 0.20.1: the same lists each time: a painted puddle's grid changes whenever its box grows, some 3 MB each
+            _gv.Clear(); _guv.Clear(); _gt.Clear();
             for (int j = 0; j < vz; j++)
                 for (int i = 0; i < vx; i++)
                 {
                     float u = (float)i / Nx, w = (float)j / Nz;
-                    v[j * vx + i] = new Vector3(u * 2f - 1f, 0f, w * 2f - 1f);
-                    uv[j * vx + i] = new Vector2(u, w);
+                    _gv.Add(new Vector3(u * 2f - 1f, 0f, w * 2f - 1f));
+                    _guv.Add(new Vector2(u, w));
                 }
-            var t = new int[Nx * Nz * 6];
-            int n = 0;
             for (int j = 0; j < Nz; j++)
                 for (int i = 0; i < Nx; i++)
                 {
                     int a = j * vx + i;
-                    t[n++] = a; t[n++] = a + vx; t[n++] = a + 1;
-                    t[n++] = a + 1; t[n++] = a + vx; t[n++] = a + vx + 1;
+                    _gt.Add(a); _gt.Add(a + vx); _gt.Add(a + 1);
+                    _gt.Add(a + 1); _gt.Add(a + vx); _gt.Add(a + vx + 1);
                 }
             _mesh.Clear();
 #if KKS
             _mesh.indexFormat = vx * vz > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16;
 #endif
-            _mesh.vertices = v;
-            _mesh.uv = uv;
-            _mesh.triangles = t;
+            _mesh.SetVertices(_gv);
+            _mesh.SetUVs(0, _guv);
+            _mesh.SetTriangles(_gt, 0);
             // waves are drawn up and down from it
             _mesh.bounds = new Bounds(Vector3.zero, new Vector3(2f, 0.1f, 2f));
             _boxFor = 0f;
@@ -488,7 +622,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             if (_mesh != null) Object.Destroy(_mesh);
             if (_mat != null) Object.Destroy(_mat);
             if (_tex != null) Object.Destroy(_tex);
-            _go = null; _mesh = null; _mat = null; _tex = null;
+            if (_mask != null) Object.Destroy(_mask);
+            _go = null; _mesh = null; _mat = null; _tex = null; _mask = null;
         }
     }
 
@@ -585,7 +720,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
 
         /// <summary>Once a frame: bodies, waves and what is drawn. `dt`: how far the goo's time went (0: still).
         /// `jumped`: Timeline started, looped or was moved: where bodies were before is no movement.</summary>
-        public void Frame(GooSystem sys, float dt, Shader shader, bool jumped)
+        public void Frame(GooSystem sys, float dt, Shader shader, Shader late, bool jumped)
         {
             bool playing = TimelineClock.IsPlaying;
             _sw.Reset(); _sw.Start();
@@ -603,7 +738,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 }
                 else if (p.E.Surfaces.Count > 0) p.Bodies(sys.Strands.Skin, p.E.Index, dt > 0f);
                 p.Run(dt);
-                p.Show(shader, p.E.Clock, loop);
+                p.Show(shader, late, p.E.Clock, loop);
             }
             MsLast = (float)_sw.Elapsed.TotalMilliseconds;
         }

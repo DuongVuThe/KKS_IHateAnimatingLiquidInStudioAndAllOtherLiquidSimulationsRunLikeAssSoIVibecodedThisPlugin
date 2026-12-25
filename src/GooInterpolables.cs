@@ -1,3 +1,4 @@
+// Open source under the GNU GPL, version 3, with extra permissions: see LICENSE and LICENSE-EXTRA.md
 using System;
 using System.Globalization;
 using System.Xml;
@@ -28,7 +29,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         // a track a K button is making: offered for that moment, or Timeline would not make it
         public static string Making;
 
-        public static bool Picked(string id, int em) => Picks.Contains(id + "|" + em);
+        public static bool Picked(string id, int em) => Picks.Count > 0 && Picks.Contains(Lay.J(id, "|", Lay.I(em)));
 
         public static void Pick(string id, int em, bool on)
         {

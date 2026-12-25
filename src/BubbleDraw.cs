@@ -1,3 +1,4 @@
+// Open source under the GNU GPL, version 3, with extra permissions: see LICENSE and LICENSE-EXTRA.md
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -47,7 +48,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 _order[n] = i;
                 _far[n++] = -Vector3.Dot(foam.B[i].P - eye, look);
             }
-            System.Array.Sort(_far, _order, 0, n);
+            SortKeys.Sort(_far, _order, n);
 
             _over.Begin();
             for (int q = 0; q < _queued.Count; q++) _queued[q].Used = false;

@@ -1,3 +1,4 @@
+// Open source under the GNU GPL, version 3, with extra permissions: see LICENSE and LICENSE-EXTRA.md
 using UnityEngine;
 
 namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIVibecodedThisPlugin
@@ -25,6 +26,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         public bool OwnCol;                // its emitter is gone (Em = -1): it keeps this colour
         public Vector4 Col;
         public int Stroke;                 // the brush stroke that painted it, 0 = none (0.19.0)
+        public bool Wide;                  // too big for the grid: on the list of wide ones (0.20.2)
     }
 
     /// <summary>
@@ -284,6 +286,12 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
 
         private void Build()
         {
+            if (_nWide > 0) System.Array.Clear(_wideHead, 0, WideBuckets);
+            _nWide = _nOnes = 0;
+            float big = 0f;
+            for (int i = 0; i < Count; i++) if (A[i].Alive && A[i].Vol > big) big = A[i].Vol;
+            // few cells for each, however big it is
+            _wideInv = 1f / (big > WideVol ? Mathf.Max(WideCell, 0.5f * Reach(big)) : WideCell);
             for (int b = 0; b < Buckets; b++) _head[b] = -1;
             float inv = 1f / K;
             for (int i = 0; i < Count; i++)
@@ -292,10 +300,81 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 int h = Hash(Fl(A[i].P.x * inv), Fl(A[i].P.y * inv), Fl(A[i].P.z * inv));
                 _next[i] = _head[h];
                 _head[h] = i;
+                A[i].Wide = A[i].Vol > WideVol;
+                if (!A[i].Wide) continue;
+                Spread(i);
             }
         }
 
         private const float Norm = 4f / (3.1415927f * K * K);
+
+        // 0.20.2: a piece that took in a lot of goo is drawn wider than K. Its goo counts over that width: within K it would
+        // stand as a tower that is not there. Up to WideVol nothing changes, and there the two are the same. They reach
+        // further than the grid looks, so they have one of their own, where each is noted in every cell it reaches; one that
+        // got this big since that was made waits for the next
+        private const float WideVol = 2.98e-5f;
+        private const float WideCell = 0.06f;
+        private const int WideBuckets = 1024;
+        private struct WideAtCell { public int Of, Next, X, Y, Z; }
+        private struct WideOne { public int Piece; public float X, Y, Z, Nx, Ny, Nz, R2, Most, High; }     // as it was when the grid was made
+        private readonly int[] _wideHead = new int[WideBuckets];        // entry + 1, 0 = none
+        private WideAtCell[] _wide = new WideAtCell[256];
+        private WideOne[] _ones = new WideOne[64];
+        private int _nWide, _nOnes;         // cells noted, pieces
+        private float _wideInv = 1f / WideCell;
+
+        private static int WideHash(int x, int y, int z) { unchecked { return ((x * 73856093) ^ (y * 19349663) ^ (z * 83492791)) & (WideBuckets - 1); } }
+
+        private void Spread(int i)
+        {
+            ref Piece a = ref A[i];
+            float reach = Reach(a.Vol), most = Mathf.Max(2f * K, reach), inv = _wideInv;
+            // the box round a disc of that reach, so thick both ways
+            Vector3 n = a.Nd;
+            if (_nOnes >= _ones.Length) System.Array.Resize(ref _ones, _ones.Length * 2);
+            _ones[_nOnes++] = new WideOne { Piece = i, X = a.P.x, Y = a.P.y, Z = a.P.z, Nx = n.x, Ny = n.y, Nz = n.z, R2 = reach * reach, Most = most, High = a.Vol * 4f / (3.1415927f * reach * reach) };
+            float ex = most * Mathf.Abs(n.x) + reach * Mathf.Sqrt(Mathf.Max(0f, 1f - n.x * n.x)), ey = most * Mathf.Abs(n.y) + reach * Mathf.Sqrt(Mathf.Max(0f, 1f - n.y * n.y)), ez = most * Mathf.Abs(n.z) + reach * Mathf.Sqrt(Mathf.Max(0f, 1f - n.z * n.z));
+            int x0 = Fl((a.P.x - ex) * inv), x1 = Fl((a.P.x + ex) * inv), y0 = Fl((a.P.y - ey) * inv), y1 = Fl((a.P.y + ey) * inv), z0 = Fl((a.P.z - ez) * inv), z1 = Fl((a.P.z + ez) * inv);
+            for (int z = z0; z <= z1; z++)
+            for (int y = y0; y <= y1; y++)
+            for (int x = x0; x <= x1; x++)
+            {
+                if (_nWide >= _wide.Length) System.Array.Resize(ref _wide, _wide.Length * 2);
+                int h = WideHash(x, y, z);
+                _wide[_nWide] = new WideAtCell { Of = _nOnes - 1, Next = _wideHead[h], X = x, Y = y, Z = z };
+                _wideHead[h] = ++_nWide;
+            }
+        }
+
+        /// <summary>Are there pieces that took in a lot of goo.</summary>
+        public bool AnyWide => _nWide > 0;
+
+        /// <summary>The width a wide piece's goo counts over.</summary>
+        private static float Reach(float vol) => Mathf.Max(K, 0.8f * Radius(vol));
+
+        /// <summary>What the wide pieces add to the height at p.</summary>
+        private float WideAt(Vector3 p, ref int nearest, ref float nd)
+        {
+            float h = 0f;
+            float inv = _wideInv;
+            int cx = Fl(p.x * inv), cy = Fl(p.y * inv), cz = Fl(p.z * inv);
+            for (int k = _wideHead[WideHash(cx, cy, cz)]; k > 0; k = _wide[k - 1].Next)
+            {
+                ref WideAtCell c = ref _wide[k - 1];
+                if (c.X != cx || c.Y != cy || c.Z != cz) continue;
+                ref WideOne w = ref _ones[c.Of];
+                float dx = w.X - p.x, dy = w.Y - p.y, dz = w.Z - p.z;
+                float up = dx * w.Nx + dy * w.Ny + dz * w.Nz;
+                if (up > w.Most || up < -w.Most) continue;
+                float d2 = dx * dx + dy * dy + dz * dz - up * up;
+                if (d2 >= w.R2 || !A[w.Piece].Wide || !A[w.Piece].Alive) continue;
+                if (d2 < 0f) d2 = 0f;
+                float q = 1f - d2 / w.R2;
+                h += w.High * q * q * q;
+                if (d2 < nd) { nd = d2; nearest = w.Piece; }
+            }
+            return h;
+        }
 
         /// <summary>How high the heap stands here.</summary>
         /// <remarks>`enough`: 0.18.0: once it is higher than this the rest is not added up.</remarks>
@@ -312,6 +391,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 {
                     // each number rounded where the vectors' own arithmetic would: the same heights to the last bit
                     ref Piece a = ref A[j];
+                    if (a.Wide) continue;
                     if (!a.Alive || Fl(a.P.x * inv) != x || Fl(a.P.y * inv) != y || Fl(a.P.z * inv) != z) continue;
                     float dx = (float)(a.P.x - p.x), dy = (float)(a.P.y - p.y), dz = (float)(a.P.z - p.z);
                     float up = (float)(dx * a.Nd.x + dy * a.Nd.y + dz * a.Nd.z);
@@ -319,10 +399,11 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                     float d2 = (float)(dx * dx + dy * dy + dz * dz);
                     if (d2 >= K * K) continue;
                     float q = 1f - d2 / (K * K);
-                    h += a.Vol * Norm * q * q * q;
+                    h += Mathf.Min(a.Vol, WideVol) * Norm * q * q * q;
                     if (d2 < nd) { nd = d2; nearest = j; }
                     if (h > enough) return h;
                 }
+            if (_nWide > 0) h += WideAt(p, ref nearest, ref nd);
             return h;
         }
 
@@ -474,6 +555,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                     for (int j = _head[Hash(x, y, z)]; j >= 0; j = _next[j])
                     {
                         ref Piece b = ref A[j];
+                        if (b.Wide) continue;
                         if (!b.Alive || Fl(b.P.x * inv) != x || Fl(b.P.y * inv) != y || Fl(b.P.z * inv) != z) continue;
                         float dx = (float)(a.P.x - b.P.x), dy = (float)(a.P.y - b.P.y), dz = (float)(a.P.z - b.P.z);
                         float up = (float)(dx * nx + dy * ny + dz * nz);
@@ -491,6 +573,29 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                             g.x += (float)(dx * k); g.y += (float)(dy * k); g.z += (float)(dz * k);
                         }
                     }
+                int ux = Fl(a.P.x * _wideInv), uy = Fl(a.P.y * _wideInv), uz = Fl(a.P.z * _wideInv);
+                for (int e = _nWide > 0 ? _wideHead[WideHash(ux, uy, uz)] : 0; e > 0; e = _wide[e - 1].Next)
+                {
+                    // as above, over the width of each
+                    if (_wide[e - 1].X != ux || _wide[e - 1].Y != uy || _wide[e - 1].Z != uz) continue;
+                    ref WideOne b = ref _ones[_wide[e - 1].Of];
+                    int j = b.Piece;
+                    if (!A[j].Alive || !A[j].Wide) continue;
+                    float dx = a.P.x - b.X, dy = a.P.y - b.Y, dz = a.P.z - b.Z;
+                    float up = dx * nx + dy * ny + dz * nz;
+                    if (up > b.Most || up < -b.Most) continue;
+                    dx -= nx * up; dy -= ny * up; dz -= nz * up;
+                    float d2 = dx * dx + dy * dy + dz * dz;
+                    if (d2 >= b.R2) continue;
+                    float q = 1f - d2 / b.R2;
+                    float w = b.High * q * q * q;
+                    h += w;
+                    if (A[j].Order < a.Order) below += w;
+                    if (j == i) continue;
+                    if (d2 < 1e-10f) { dx = Mathf.Cos(a.Seed * 99f) * 1e-4f; dz = Mathf.Sin(a.Seed * 99f) * 1e-4f; }
+                    float k = -6f * b.High * q * q / b.R2;
+                    g.x += dx * k; g.y += dy * k; g.z += dz * k;
+                }
                 a.Height = h;
                 a.Below = below;
                 var p = _s.ParamsOf(a.Em);
@@ -551,6 +656,9 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 // it lies on the pieces under it, and settles into them
                 float want = a.Below * Mathf.Lerp(1f, 0.8f, u) + 0.28f * a.Rd;
                 a.Put += (want - a.Put) * Mathf.Clamp01(dt * (a.Age < 0.2f ? 12f : 2.5f / sink));
+                // far over what is under it (it slid off the heap, or the heap went from under it): it does not hang there (0.20.2)
+                float hangs = a.Put - want - 0.01f - 0.3f * a.Rd;
+                if (hangs > 0f) a.Put -= hangs * Mathf.Min(1f, 5f * dt);
                 Bubble(i, p, dt);
             }
             _tick++;

@@ -22,7 +22,7 @@
     <LangVersion>latest</LangVersion>
     <RootNamespace>IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIVibecodedThisPlugin</RootNamespace>
     <AssemblyName>$(Game)_IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIVibecodedThisPlugin</AssemblyName>
-    <Version>0.19.2</Version>
+    <Version>0.20.3</Version>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <OutputPath>bin\</OutputPath>
     <NoWarn>$(NoWarn);CS0436;MSB3277</NoWarn>
@@ -30,6 +30,8 @@
     <EnableDefaultItems>false</EnableDefaultItems>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <!-- keeps the folder it was built in out of the DLL -->
+    <PathMap>$(MSBuildProjectDirectory)=.</PathMap>
     <GameLib Condition="'$(GameLib)' == '' And '$(Game)' == 'KK'">lib\KK</GameLib>
     <GameLib Condition="'$(GameLib)' == ''">lib</GameLib>
   </PropertyGroup>

@@ -1,3 +1,4 @@
+// Open source under the GNU GPL, version 3, with extra permissions: see LICENSE and LICENSE-EXTRA.md
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -47,6 +48,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         public readonly ShaderSource Shader = new ShaderSource();
         /// <summary>0.13.0: the movement its fade bursts are keyed from.</summary>
         public StrokeSetup Strokes = new StrokeSetup();
+        /// <summary>0.20.0: a puddle's shape painted by hand (used while Painted is its shape).</summary>
+        public readonly PuddleShape Shape = new PuddleShape();
         public readonly Trigger Squirt = new Trigger(), Burst = new Trigger(), Between = new Trigger(), Clear = new Trigger();
         /// <summary>A burst like BURST whose goo vanishes soon and may pass through everything (0.9.0).</summary>
         public readonly Trigger FadeBurst = new Trigger();
@@ -59,6 +62,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         public bool IsGoo => Kind == 0;
         public bool IsRain => Kind == 1;
         public bool IsPuddle => Kind == 2;
+        /// <summary>0.20.0: a puddle whose shape is painted.</summary>
+        public bool IsPainted => Kind == 2 && this[Pm.PudPaint] > 0.5f;
 
         public float this[Pm k] => P[(int)k];
         public Vector4 Colour => new Vector4(this[Pm.ColR], this[Pm.ColG], this[Pm.ColB], this[Pm.Clear]);
@@ -280,12 +285,20 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 if (_rope < 0) th *= 1.3f;
                 float vol = 3.14159f * th * th * gap * this[Pm.Rate];
                 Vector3 src = Vector3.Lerp(_to, _from, Mathf.Clamp01(at / Mathf.Max(1e-4f, speed * dt)));
-                int i = S.NewNode(src + d * at, d * speed + Src.Vel * 0.6f, vol, Index, this[Pm.Lifetime]);
+                // it left the source a part of a step ago, and has slowed down and fallen since then as the ones before it did
+                float flown = at / Mathf.Max(0.1f, speed), air = this[Pm.AirDrag], fall = this[Pm.Gravity], slow = Mathf.Exp(-air * flown);
+                Vector3 vel = (d * speed + Src.Vel * 0.6f) * slow + Vector3.down * (fall * flown);
+                Vector3 pos = src + d * (at * 0.5f * (1f + slow)) + Vector3.down * (0.5f * fall * flown * (flown + 0.5f * dt));
+                int i = S.NewNode(pos, vel, vol, Index, this[Pm.Lifetime]);
                 if (i < 0) return;
                 S.N[i].Ignore = 0.03f;
                 S.N[i].R = th;
-                // it pays out freely: a link shorter than the gap would yank each new blob after the last
-                if (_rope >= 0) S.NewLink(_rope, i, Mathf.Max(gap, Vector3.Distance(S.N[_rope].P, S.N[i].P)));
+                // it pays out freely: a link of another length than the gap would yank each new blob after the last, or push it aside
+                if (_rope >= 0)
+                {
+                    int l = S.NewLink(_rope, i, Vector3.Distance(S.N[_rope].P, S.N[i].P));
+                    if (l >= 0) S.L[l].Jet = true;
+                }
                 _rope = i;
                 if (S.Rnd() < this[Pm.Scatter] * 0.22f)
                 {

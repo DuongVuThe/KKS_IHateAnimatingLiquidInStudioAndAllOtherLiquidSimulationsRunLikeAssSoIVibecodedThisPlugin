@@ -15,7 +15,7 @@ It is not a real fluid simulation. The goo is a set of strings made of small blo
 - **Sticking:** goo lands on skin and items, hangs as webs, drips, and gathers into creeping heaps. In Koikatsu Sunshine it keeps its place on skin moved by Squish, Jiggle or BubbleBody.
 - **Paint tool:** draw juice strands or juice around a spot directly on a body, and erase them. The camera stays free while the brush is on (Ctrl + drag turns it anywhere), the mouse wheel sets the brush size, and Ctrl+Z undoes strokes one by one (the last 20 are kept).
 - **Rain:** drops with splashes, crowns, trails and wet patches that dry over time.
-- **Puddles:** water with depth. The faster something hits it, the higher the waves, with splashing drops and crowns.
+- **Puddles:** water with depth: an oval, a rectangle, or any shape you paint on the floor or an item. The faster something hits it, the higher the waves, with splashing drops and crowns.
 - **Bubbles:** bubbles in the goo, and on bodies when BubbleBody is installed (Koikatsu Sunshine).
 - **Look:** a built-in flat look with colour, opacity, shading, outline, clear "love juice" and draw order (render queue), or a mesh drawn with any item's material through MaterialEditor.
 - **Surfaces:** choose which meshes goo lands on (add the selected item, or scan meshes), plus a floor and DynamicBone Plane Collider planes.
@@ -39,6 +39,14 @@ Copy the DLL for your game to `BepInEx/plugins`:
 
 - Koikatsu: `KK_IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIVibecodedThisPlugin.dll`
 - Koikatsu Sunshine: `KKS_IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIVibecodedThisPlugin.dll`
+
+## Licence
+
+The code is open source under the [GNU GPL, version 3](LICENSE), with [extra permissions](LICENSE-EXTRA.md):
+
+- You may use, copy, change, share and sell it. You don't have to credit anyone.
+- If you share something that contains or builds on this code, its source must be open too, under the same licence.
+- Pictures, videos and scenes you make with the plugin are yours, also for commercial use. Only the rain splash pictures need a credit line: see [LICENSE-EXTRA.md](LICENSE-EXTRA.md).
 
 ## Credits
 

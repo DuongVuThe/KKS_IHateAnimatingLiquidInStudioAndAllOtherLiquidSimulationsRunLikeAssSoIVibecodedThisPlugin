@@ -1,3 +1,4 @@
+// Open source under the GNU GPL, version 3, with extra permissions: see LICENSE and LICENSE-EXTRA.md
 using System;
 using System.Threading;
 
@@ -34,13 +35,18 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         private static int _left;                  // workers not done with it yet
         private static volatile bool _shutdown;
 
-        /// <summary>For the tests: most workers (before the first loop runs).</summary>
+        /// <summary>Most workers (set by the tests before the first loop runs).</summary>
+#if KKS
         internal static int Most = 4;
+#else
+        // 0.20.1: KK's old runtime takes about twice as long over the same loops, so more workers are worth their waking
+        // there (a tenth of a burst's frame); half the processor's threads at most
+        internal static int Most = Math.Max(4, Math.Min(8, Environment.ProcessorCount / 2));
+#endif
 
         private static int WorkerCount()
         {
-            // Leave the main thread and the game's own threads room. Past four, the fluid is no
-            // longer what the frame is waiting on.
+            // leave the main thread and the game's own threads room
             return Math.Max(1, Math.Min(Most, Environment.ProcessorCount - 2));
         }
 
@@ -110,6 +116,9 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             from = slice * per + Math.Min(slice, remainder);
             to = from + per + (slice < remainder ? 1 : 0);
         }
+
+        /// <summary>Into how many parts a loop is split.</summary>
+        public static int Slices { get { Ensure(); return _workers + 1; } }
 
         public static void Run(int count, Action<int, int> body) { Run(count, body, Threshold); }
 

@@ -1,3 +1,4 @@
+// Open source under the GNU GPL, version 3, with extra permissions: see LICENSE and LICENSE-EXTRA.md
 using UnityEngine;
 
 namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIVibecodedThisPlugin
@@ -32,7 +33,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
     internal class PaintTool
     {
         public bool On;
-        public int Kind;                 // 0 splat web, 1 drip line, 2 strand, 3 smear, 4 erase, 5 two points, 6 juice strand, 7 juice around
+        public int Kind;                 // 0 splat web, 1 drip line, 2 strand, 3 smear, 4 erase, 5 two points, 6 juice strand, 7 juice around, 8 puddle, 9 rub a painted puddle out
         public bool HasFirst;            // Two points: the first is clicked, waiting for the second
         public GooHit First;
         public GooPair Made;             // the pair the last second click made: the window selects it
@@ -40,6 +41,9 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         public bool PairStill;
         public float PairBend = 0.1f, PairSwing;
         public bool EraseOwn;            // Erase: only the selected source's goo
+        public bool Another;             // Puddle: the next stroke starts a new puddle, also while one is selected
+        public Emitter NewPuddle;        // the puddle a stroke just made: the window selects it
+        public string Refused;           // why no puddle can be painted there: the window says it
         public float Radius;             // of the brush now, m: for its ring
         public int Erased;               // blobs and pool pieces the eraser took, for the tests
         public float Size = 1f;
@@ -70,7 +74,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         private Vector3 _rightAt;
         private float _rightFar;
 
-        private static readonly string[] Names = { "splat", "drip line", "strand", "smear", "erasing", "two-point string", "juice strand", "juice around" };
+        private static readonly string[] Names = { "splat", "drip line", "strand", "smear", "erasing", "two-point string", "juice strand", "juice around", "puddle stroke", "rubbing out" };
 
         /// <summary>
         /// Every Update. 0.19.0: only a left press that starts on a surface is the brush's, until it is let go; every
@@ -81,7 +85,10 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             HasHit = false;
             _wheel = false;
             var io = Feed != null ? Feed() : PaintInput.Now();
-            bool can = On && e != null && !sys.Rec.Playing(sys);
+            // rubbing a painted puddle out is for that puddle only
+            if (Kind == 9 && (e == null || !e.IsPainted)) Kind = 8;
+            bool water = Kind == 8 || Kind == 9;
+            bool can = On && (e != null || Kind == 8) && !sys.Rec.Playing(sys);
             if (Kind != 5 || !On || e == null) HasFirst = false;
             if (Drawing && (!can || io.Down || !io.Held || Kind != _kind || e != _of)) Finish(sys);
             if (!Drawing) { JuiceEnd(sys); _last = -1; }
@@ -91,12 +98,12 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             var cam = GooSystem.SceneCamera();
             if (cam == null) return;
             // the eraser of all goo finds every surface, not only those this source lands on
-            _em = Kind == 4 && !EraseOwn ? -1 : e.Index;
-            Radius = Kind == 7 ? Reach * Size : Kind == 6 ? JuiceR * 1.6f * Size : Kind == 5 ? Mathf.Max(0.002f, 1.3f * 0.5f * e[Pm.Thickness]) : Kind == 4 ? 0.02f * Size : Kind == 3 ? 0.003f * Size : Kind == 0 ? e[Pm.WebReach] * Size * 1.1f : Mathf.Max(0.002f, e[Pm.Thickness] * Size);
+            _em = (Kind == 4 && !EraseOwn) || water ? -1 : e.Index;
+            Radius = water ? PuddleR * Size : Kind == 7 ? Reach * Size : Kind == 6 ? JuiceR * 1.6f * Size : Kind == 5 ? Mathf.Max(0.002f, 1.3f * 0.5f * e[Pm.Thickness]) : Kind == 4 ? 0.02f * Size : Kind == 3 ? 0.003f * Size : Kind == 0 ? e[Pm.WebReach] * Size * 1.1f : Mathf.Max(0.002f, e[Pm.Thickness] * Size);
             // while the camera turns, or Ctrl says it is about to, nothing is looked for and no ring is drawn
             bool cameras = !Drawing && (_theirs || io.Right || io.Middle || io.Ctrl);
             GooHit hit = new GooHit();
-            HasHit = !overWindow && !cameras && (Drawing || !io.OverUi) && Ray(sys, cam.ScreenPointToRay(io.At), out hit, out At, out Normal);
+            HasHit = !overWindow && !cameras && (Drawing || !io.OverUi) && (water ? WaterRay(sys, e, cam.ScreenPointToRay(io.At), out At, out Normal) : Ray(sys, cam.ScreenPointToRay(io.At), out hit, out At, out Normal));
             hit = _hit;
             if (HasHit && io.Wheel != 0f && Kind != 5)
             {
@@ -107,10 +114,12 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             }
             if (io.Down)
             {
-                if (HasHit) { Drawing = true; _kind = Kind; _of = e; if (Kind != 5) sys.Strokes.Begin(sys.Strands, Names[Kind]); }
+                if (HasHit && water) StartWater(sys, e);
+                else if (HasHit) { Drawing = true; _kind = Kind; _of = e; if (Kind != 5) sys.Strokes.Begin(sys.Strands, Names[Kind]); }
                 else _theirs = true;
             }
             if (!Drawing || !HasHit) return;
+            if (water) { Water(sys); return; }
             sys.Strokes.Mark(sys.Strands, true);
             try
             {
@@ -121,7 +130,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 else if (Kind == 3) Smear(sys, e, hit);
                 else if (Kind == 6) Juice(sys, e, hit);
                 else if (Kind == 7) { if (io.Down) JuiceAround(sys, e, hit); }
-                else Erase(sys, EraseOwn ? e.Index : -1, hit.Point, Radius);
+                else { Erase(sys, EraseOwn ? e.Index : -1, hit.Point, Radius); EraseWater(sys, EraseOwn ? e : null, hit.Point, io.Down); }
             }
             finally { sys.Strokes.Mark(sys.Strands, false); }
         }
@@ -129,7 +138,9 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         /// <summary>The button was let go (or the brush put away): the stroke is whole, and can be undone.</summary>
         private void Finish(GooSystem sys)
         {
+            WaterEnd(sys);
             Drawing = false;
+            foreach (var p in sys.Emitters) p.Shape.Drawing = false;
             sys.Strokes.Mark(sys.Strands, true);
             try { JuiceEnd(sys); }
             finally { sys.Strokes.End(sys.Strands); }
@@ -143,6 +154,189 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             _stroke.Clear();
             _last = -1;
             return sys.Strokes.Undo(sys);
+        }
+
+        // ------------------------------------------------------------------ puddles (0.20.0)
+
+        public const float PuddleR = 0.05f;        // radius of the puddle brush at Size 1, m
+        private const float Above = 0.003f;        // m over what it lies on, or the two flicker
+        private const float Steep = 0.7071f;       // no water on what is steeper than 45 degrees
+        private Vector3 _waterAt;
+        private int _waterQueue;                   // how late that is drawn
+        private int _waterOn = -1;                 // the item or character under the pointer
+
+        /// <summary>
+        /// Where the puddle brush is: on the water's own level while it goes on with a painted puddle; else on what is
+        /// under the pointer, any source's surfaces and always the floor.
+        /// </summary>
+        private bool WaterRay(GooSystem sys, Emitter e, Ray ray, out Vector3 at, out Vector3 normal)
+        {
+            at = normal = Vector3.zero;
+            var of = Drawing ? _of : e != null && e.IsPainted && !Another ? e : null;
+            if (of != null && of.IsPainted && of.Src.Ok)
+            {
+                normal = -of.Src.Dir;
+                return Level(ray, of.Src.Pos, normal, out at);
+            }
+            GooHit hit;
+            bool any = Ray(sys, ray, out hit, out at, out normal);
+            _waterOn = any && hit.Surf >= 0 ? sys.Strands.Skin.Meshes[hit.Surf].OwnerKey : -1;
+            _waterQueue = 0;
+            if (any && hit.Surf >= 0)
+            {
+                var r = sys.Strands.Skin.Meshes[hit.Surf].Rend;
+                if (r != null) foreach (var m in r.sharedMaterials) if (m != null) _waterQueue = Mathf.Max(_waterQueue, m.renderQueue);
+            }
+            float d = any ? (at - ray.origin).sqrMagnitude : 1e9f;
+            Vector3 f;
+            if (Level(ray, new Vector3(0f, sys.FloorY, 0f), Vector3.up, out f) && (f - ray.origin).sqrMagnitude < d) { any = true; at = f; normal = Vector3.up; _waterOn = -1; _waterQueue = 0; }
+            if (Vector3.Dot(normal, ray.direction) > 0f) normal = -normal;
+            return any;
+        }
+
+        private static bool Level(Ray ray, Vector3 p, Vector3 n, out Vector3 at)
+        {
+            at = Vector3.zero;
+            float nd = Vector3.Dot(ray.direction, n);
+            if (Mathf.Abs(nd) < 1e-3f) return false;
+            float d = Vector3.Dot(p - ray.origin, n) / nd;
+            // towards the horizon a finger's width of the mouse is metres
+            if (d < 0.01f || d > 40f) return false;
+            at = ray.origin + ray.direction * d;
+            return true;
+        }
+
+        private static void InFrame(Emitter e, Vector3 at, out float x, out float z)
+        {
+            Vector3 r, f;
+            e.Src.Frame(out r, out f);
+            Vector3 d = at - e.Src.Pos;
+            x = Vector3.Dot(d, r); z = Vector3.Dot(d, f);
+        }
+
+        private void StartWater(GooSystem sys, Emitter e)
+        {
+            Refused = null;
+            bool own = e != null && e.IsPainted && !Another;
+            // its source is on nothing that is there: painted on it would be nowhere
+            if (own && !e.Src.Ok) { Refused = e.Name + " is not on anything: set its source (Source page), or paint another puddle."; _theirs = true; return; }
+            if (!own && Normal.y < Steep) { Refused = "Too steep for a puddle: paint on something flat."; _theirs = true; return; }
+            sys.Strokes.Begin(sys.Strands, Names[Kind]);
+            if (!own)
+            {
+                var from = e;
+                var made = MakePuddle(sys, from, At + Normal * Above, Normal);
+                // the item it lies on is no body in it
+                if (made != null && Place.Lookup(_waterOn) is Studio.OCIItem) sys.RemoveSurface(_waterOn, made);
+                // an item drawn late (Studio's basic shapes) would hide water drawn before it
+                if (made != null && _waterQueue >= 3000) made.P[(int)Pm.PudQueue] = Mathf.Min(5000, _waterQueue + 1);
+                if (made == null) { sys.Strokes.End(sys.Strands); Refused = "No room for another source (100 at most)."; _theirs = true; return; }
+                sys.Strokes.Puddle(made, from);
+                NewPuddle = e = made;
+                Another = false;
+            }
+            Drawing = true; _kind = Kind; _of = e;
+            e.Shape.Drawing = true;
+            _waterAt = At;
+            _first = true;
+        }
+
+        private bool _first;
+
+        /// <summary>A puddle source on a folder of its own, there and lying as the surface does.</summary>
+        private static Emitter MakePuddle(GooSystem sys, Emitter from, Vector3 at, Vector3 normal)
+        {
+            var e = sys.AddEmitter();
+            if (e == null) return null;
+            sys.TakeSetup(e, from);
+            sys.SetKind(e, 2);
+            e.P[(int)Pm.PudPaint] = 1f;
+            // a stroke is narrower than an oval: an edge that fades over less
+            e.P[(int)Pm.PudEdge] = 0.01f;
+            int no = 1;
+            while (sys.Emitters.Exists(x => x.Name == "Puddle " + no)) no++;
+            e.Name = "Puddle " + no;
+            var folder = Studio.AddObjectFolder.Add();
+            folder.name = e.Name;
+            folder.guideObject.changeAmount.pos = at;
+            // what is as good as level is level
+            folder.guideObject.changeAmount.rot = normal.y > 0.9998f ? Vector3.zero : Quaternion.FromToRotation(Vector3.up, normal).eulerAngles;
+            e.Src.Set(folder);
+            e.Src.Evaluate(0f);
+            return e;
+        }
+
+        /// <summary>Dragging: water (or none) along the way.</summary>
+        private void Water(GooSystem sys)
+        {
+            if (_of == null || !_of.Src.Ok) return;
+            float x, z;
+            InFrame(_of, At, out x, out z);
+            if (Mathf.Abs(x) > PuddleShape.FarMost || Mathf.Abs(z) > PuddleShape.FarMost) return;
+            _tip = At;
+            _tipR = Radius;
+            if (!_first && (At - _waterAt).sqrMagnitude < 0.04f * Radius * Radius) return;
+            Dab(sys, x, z);
+        }
+
+        // where the pointer was last on the water's level, and the brush there
+        private Vector3 _tip;
+        private float _tipR;
+
+        /// <summary>The button was let go: the stroke ends where the pointer was.</summary>
+        private void WaterEnd(GooSystem sys)
+        {
+            if ((_kind != 8 && _kind != 9) || _first || _of == null || !_of.Src.Ok || (_tip - _waterAt).sqrMagnitude < 1e-8f) return;
+            float x, z;
+            InFrame(_of, _tip, out x, out z);
+            At = _tip; Radius = _tipR;
+            Dab(sys, x, z);
+        }
+
+        private void Dab(GooSystem sys, float x, float z)
+        {
+            _of.Shape.Add(x, z, Radius, _kind == 9 ? 1 : 0, !_first, sys.Strokes.NowId);
+            sys.Strokes.Water();
+            _waterAt = At;
+            _first = false;
+        }
+
+        /// <summary>The eraser of goo: painted puddles it goes over are cut too.</summary>
+        private void EraseWater(GooSystem sys, Emitter only, Vector3 at, bool down)
+        {
+            foreach (var p in sys.Puddles.List)
+            {
+                if (!p.Painted || !p.E.IsPainted || (only != null && p.E != only) || !p.Place()) continue;
+                float x, y, z;
+                p.Local(at, out x, out z, out y);
+                if (Mathf.Abs(y) > Mathf.Max(0.01f, 0.5f * Radius) || !p.Near(x, z, Radius)) continue;
+                InFrame(p.E, at, out x, out z);
+                var s = p.E.Shape;
+                int last = s.Dabs.Count - 1;
+                bool on = !down && last >= 0 && s.Dabs[last].Stroke == sys.Strokes.NowId && s.Dabs[last].What == 1;
+                if (on)
+                {
+                    float dx = s.Dabs[last].X - x, dz = s.Dabs[last].Z - z, d = dx * dx + dz * dz;
+                    if (d < 0.01f * Radius * Radius) continue;
+                    // it was off the water in between
+                    if (d > 0.09f) on = false;
+                }
+                s.Drawing = true;
+                s.Add(x, z, Radius, 1, on, sys.Strokes.NowId);
+                sys.Strokes.Water();
+                Erased++;
+            }
+        }
+
+        /// <summary>All of a painted puddle's water away; can be undone like a stroke.</summary>
+        public void ClearShape(GooSystem sys, Emitter e)
+        {
+            if (Drawing) Finish(sys);
+            if (e == null || !e.Shape.HasWater) return;
+            sys.Strokes.Begin(sys.Strands, "clearing of the shape");
+            e.Shape.Add(0f, 0f, 0f, 2, false, sys.Strokes.NowId);
+            sys.Strokes.Water();
+            sys.Strokes.End(sys.Strands);
         }
 
         /// <summary>Two points: a short right click lets go of the first point; a right drag moves the camera and keeps it.</summary>
@@ -471,6 +665,20 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 hit.Surf = -1; hit.Plane = i; hit.Point = pt; hit.Normal = pl.Normal;
                 hit.At = new Anchor { P = pt, N = pl.Normal };
             }
+            // 0.20.0: the eraser finds the water of painted puddles too, whatever is under them
+            if (Kind == 4)
+                foreach (var p in sys.Puddles.List)
+                {
+                    if (!p.Painted || (EraseOwn && p.E.Index != _em)) continue;
+                    Vector3 pt;
+                    if (!Level(ray, p.C, p.Up, out pt)) continue;
+                    float d = (pt - ray.origin).magnitude, x, y, z;
+                    p.Local(pt, out x, out z, out y);
+                    if (d >= best || !p.Inside(x, z)) continue;
+                    best = d;
+                    hit.Surf = hit.Plane = -1; hit.Point = pt; hit.Normal = p.Up;
+                    hit.At = new Anchor { P = pt, N = p.Up };
+                }
             _hit = hit;
             at = hit.Point; normal = hit.Normal;
             return best < 1e8f;

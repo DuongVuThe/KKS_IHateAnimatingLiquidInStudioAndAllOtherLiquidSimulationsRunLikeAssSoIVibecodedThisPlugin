@@ -1,3 +1,4 @@
+// Open source under the GNU GPL, version 3, with extra permissions: see LICENSE and LICENSE-EXTRA.md
 using System.Collections.Generic;
 
 namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIVibecodedThisPlugin
@@ -50,6 +51,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         FbFly, FbBreak, FbVaried,
         // a puddle with depth, and what splashes out of it (0.18.0)
         PudDepth, PudBottom, PudFoam, PudSplash, PudSplashV, PudSplashSize,
+        // a puddle's shape painted by hand (0.20.0)
+        PudPaint, PudQueue,
         Count
     }
 
@@ -290,7 +293,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             D(Pm.WetG, rc, "Green", 1, 0, 1, "");
             D(Pm.WetB, rc, "Blue", 1, 0, 1, "");
             D(Pm.PudCorner, pd, "Rounded corners", 0, 0, 1, "How round the rectangle's corners are: 0 sharp, 1 as round as its shorter side allows");
-            D(Pm.PudUneven, pd, "Uneven edge", 0.35f, 0, 1, "How uneven the puddle's edge is; 0 = an exact oval");
+            D(Pm.PudUneven, pd, "Uneven edge", 0.35f, 0, 1, "How uneven the puddle's edge is; 0 = exactly the oval, or what you painted");
             D(Pm.PudSeed, pd, "Outline", 0, 0, 99, "Which uneven outline: each whole number is another");
             D(Pm.PudReflect, pd, "Reflection", 1, 0, 2, "How much it mirrors the sky where it is seen from the side");
             D(Pm.PudSpec, pd, "Highlights", 1, 0, 3, "How bright the light's highlight on the water is");
@@ -302,6 +305,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             D(Pm.PudSplash, wv, "Splash amount", 1f, 0, 5, "How much water a hard hit throws up; 0 = none. Hits come from the bodies and items on its Surfaces page, and from goo and rain that fall in fast");
             D(Pm.PudSplashV, wv, "Splash from speed", 0.4f, 0.05f, 5, "A body must hit the water this fast, m/s, before it splashes. Faster hits throw more, higher");
             D(Pm.PudSplashSize, wv, "Splash drop size", 1.6f, 0.3f, 6, "Radius of a splashed drop, mm; some are smaller, a few bigger");
+            D(Pm.PudPaint, pd, "Painted shape", 0, 0, 1, "On: its shape is what you paint with the brush, instead of an oval or a rectangle", true);
+            D(Pm.PudQueue, pd, "Draw order", 3000, 2501, 5000, "When the water is drawn among see-through things. If an item hides water that lies on it, put this higher: Studio's basic shapes are drawn at 4907, so 4908 puts water over them");
 
             // counts: whole ones, and no more than a frame can bear
             Limit(1, 500, Pm.Pulses);
@@ -322,6 +327,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             Limit(0, 20, Pm.RainDensity);
             Limit(32, 256, Pm.PudDetail);
             Limit(0, 20, Pm.PudDepth);
+            Limit(2001, 5000, Pm.PudQueue);
             Limit(0, 20, Pm.PudSplash);
             Limit(0.2f, 6, Pm.MeshDetail);
             // angles of a cone

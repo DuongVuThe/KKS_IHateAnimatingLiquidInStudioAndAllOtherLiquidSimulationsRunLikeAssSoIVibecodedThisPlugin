@@ -1,3 +1,4 @@
+// Open source under the GNU GPL, version 3, with extra permissions: see LICENSE and LICENSE-EXTRA.md
 using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Logging;
@@ -24,7 +25,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         /// <summary>Kept from String Goo: scenes, Timeline keys and the config file are saved under it.</summary>
         public const string Guid = "studio.string.goo";
         public const string Name = "IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIVibecodedThisPlugin";
-        public const string Version = "0.19.2";
+        public const string Version = "0.20.3";
 
         internal static ManualLogSource Log;
         internal static ConfigEntry<KeyboardShortcut> WindowHotkey;

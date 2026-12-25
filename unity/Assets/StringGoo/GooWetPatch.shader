@@ -1,3 +1,4 @@
+// Open source under the GNU GPL, version 3, with extra permissions: see LICENSE and LICENSE-EXTRA.md
 // 0.11.0: the wet patch a rain drop leaves on something hard: a blot lying on the surface that makes it darker and
 // gives it a little shine, fading as it dries. Drawn after everything solid, before what is see-through.
 // 0.12.0: two passes, so it can tint what it lies on colour by colour: the first multiplies what is there (darker,

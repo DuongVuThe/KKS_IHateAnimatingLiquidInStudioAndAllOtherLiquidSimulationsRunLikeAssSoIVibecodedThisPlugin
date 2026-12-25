@@ -1,3 +1,4 @@
+// Open source under the GNU GPL, version 3, with extra permissions: see LICENSE and LICENSE-EXTRA.md
 using System.Collections.Generic;
 using System.Linq;
 using KKAPI.Studio;
@@ -6,6 +7,10 @@ using UnityEngine;
 
 namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIVibecodedThisPlugin
 {
+    // 0.20.1: GUILayout without its garbage
+    using GUILayout = Lay;
+    using static Lay;
+
     /// <summary>The list of meshes in the Surfaces tab: what selected objects, or all in the scene, are made of, to tick what goo lands on.</summary>
     internal class MeshScan
     {

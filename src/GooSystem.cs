@@ -1,3 +1,4 @@
+// Open source under the GNU GPL, version 3, with extra permissions: see LICENSE and LICENSE-EXTRA.md
 using System.Collections.Generic;
 using System.Diagnostics;
 using Studio;
@@ -856,7 +857,9 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             if (!Draw.Ok || !Draw.Draws(cam)) return;
             // BubbleBody did not solve in a culling before this render: the goo is put on now, never left out
             if (_late) LatePass();
+            long pt = Prof.Now;
             Draw.Record(cam, Look, BubbleDraw);
+            Prof.Lap(Prof.Record, pt);
         }
 
         private System.Func<int, GooLook> _lookOf;
@@ -890,7 +893,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 foreach (var e in Emitters) e.FoamTrigger(playing);
                 RainLive(delta, playing);
                 PlayRecording();
-                Puddles.Frame(this, Mathf.Max(0f, delta), Draw.PuddleShader, wrapped || started || delta < 0f);
+                Puddles.Frame(this, Mathf.Max(0f, delta), Draw.PuddleShader, Draw.PuddleLate, wrapped || started || delta < 0f);
                 return;
             }
             if (_live != null) { var b = _live; _live = null; GooState.Read(this, b, null); }
@@ -992,7 +995,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             MsStep = (float)_sw.Elapsed.TotalMilliseconds - MsBake;
             pt = Prof.Lap(Prof.After, pt);
 
-            Puddles.Frame(this, done * StrandSolver.Step, Draw.PuddleShader, wrapped || started);
+            Puddles.Frame(this, done * StrandSolver.Step, Draw.PuddleShader, Draw.PuddleLate, wrapped || started);
             pt = Prof.Lap(Prof.Puddles, pt);
             Present();
             Prof.Lap(Prof.Present, pt);

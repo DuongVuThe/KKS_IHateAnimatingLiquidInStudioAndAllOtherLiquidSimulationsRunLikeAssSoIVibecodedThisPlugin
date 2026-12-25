@@ -1,3 +1,4 @@
+// Open source under the GNU GPL, version 3, with extra permissions: see LICENSE and LICENSE-EXTRA.md
 // 0.10.1: the trail of a falling rain drop. Each is a quad whose four points sit on the drop (head) and on the end of
 // its trail (tail), and (0.11.0) a short one across the drop itself, its round dot; here they are spread sideways to face the camera that draws them. Far away a trail is kept at
 // least most of a pixel wide and made fainter by as much, so it stays a thin line rather than broken dots.
