@@ -17,6 +17,9 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         private const int FlyMark = 0x31594C46;      // "FLY1": bursts on their way, after the rest places (0.17.0), when there are any
         private const int StillMark = 0x314C5453;    // "STL1": two-point strings without physics, last in a state (0.19.0), when there are any
         private const int RestMark = 0x31545352;     // "RST1": where lying goo is on the meshes as they were made, last in a state (0.16.0)
+        private const int FillMark = 0x314C4946;     // "FIL1": goo in flat shapes (0.23.0), last in a state, when there is any
+        private const int FillFrameMark = 0x31464C46; // "FLF1": the same in a recorded frame, after its era: older versions stop there
+        private const int DeepFrameMark = 0x32464C46; // "FLF2": the ones with depth (0.24.0), after those
         private const int EraMark = 0x31415245;      // "ERA1": in a recorded frame, last: which of the recording's mesh lists it goes by (0.16.0)
         private const int RainMark = 0x314E4152;     // "RAN1": rain drops and splash droplets after the fade burst blobs (0.10.0)
         private const int RainFrameMark = 0x31525452; // "RTR1": in a recorded frame, after its films: rain blobs and how fast they fall (0.10.1, for trails)
@@ -178,14 +181,44 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             }
         }
 
+        /// <summary>0.23.0: goo in flat shapes; `em`: by their place in the list of sources.</summary>
+        private static void Fills(BinaryWriter w, GooSystem sys)
+        {
+            int c = 0;
+            foreach (var e in sys.Emitters) if (e.Fill.Sim != null && (e.Fill.Any || e.Fill.Busy)) c++;
+            if (c == 0) return;
+            w.Write(FillMark);
+            w.Write(c);
+            for (int i = 0; i < sys.Emitters.Count; i++)
+            {
+                var f = sys.Emitters[i].Fill;
+                if (f.Sim == null || (!f.Any && !f.Busy)) continue;
+                using (var ms = new MemoryStream())
+                using (var b = new BinaryWriter(ms)) { f.Write(b); b.Flush(); var by = ms.ToArray(); w.Write(i); w.Write(by.Length); w.Write(by); }
+            }
+        }
+
+        private static void Fills(BinaryReader r, GooSystem sys, int[] em)
+        {
+            int c = r.ReadInt32();
+            for (int i = 0; i < c; i++)
+            {
+                int k = r.ReadInt32();
+                var by = r.ReadBytes(r.ReadInt32());
+                if (k < 0 || k >= em.Length || em[k] < 0) continue;
+                using (var b = new BinaryReader(new MemoryStream(by))) sys.Emitters[em[k]].Fill.Read(b);
+            }
+        }
+
         /// <summary>What comes last, when there is any of it.</summary>
-        private static void After(BinaryReader r, GooSystem sys, int[] idx, int nc)
+        private static void After(BinaryReader r, GooSystem sys, int[] idx, int nc, int[] em)
         {
             while (r.BaseStream.Length - r.BaseStream.Position >= 8)
             {
                 int mark = r.ReadInt32();
                 if (mark == FlyMark) Flying(r, sys, idx, nc);
                 else if (mark == StillMark) Stills(r, sys);
+                else if (mark == FillMark) Fills(r, sys, em);
                 else return;
             }
         }
@@ -341,6 +374,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 Rests(w, sys, map, pieces);
                 Flying(w, S, map);
                 Stills(w, sys);
+                Fills(w, sys);
                 return ms.ToArray();
             }
         }
@@ -545,6 +579,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 sys.Pairs.Clear();
                 sys.Strokes.Clear();
                 sys.Pools.Clear(false);
+                foreach (var e in sys.Emitters) e.Fill.Clear(0f);
                 S.Unlimited = true;
                 ForgetAstray();
                 try { ReadGoo(sys, r, version, key, emitterId, mc, mesh, same, ec, em); }
@@ -726,7 +761,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 }
                 if (r.BaseStream.Length - r.BaseStream.Position < 8) return;
                 int last = r.ReadInt32();
-                if (last == RestMark) { Rests(r); After(r, sys, idx, nc); return; }
+                if (last == RestMark) { Rests(r); After(r, sys, idx, nc, em); return; }
                 if (last != JuiceMark) return;
                 int kc = r.ReadInt32();
                 for (int i = 0; i < kc; i++)
@@ -741,7 +776,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                     if (n.St == Ns.Stuck) { n.Lift = Mathf.Min(0.004f, 0.35f * width); n.Lay = 1f; }
                 }
                 if (r.BaseStream.Length - r.BaseStream.Position >= 8 && r.ReadInt32() == RestMark) Rests(r);
-                After(r, sys, idx, nc);
+                After(r, sys, idx, nc, em);
             }
         }
 
@@ -854,6 +889,20 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                     }
                 }
                 if (era >= 0) { w.Write(EraMark); w.Write(era); }
+                for (int deep = 0; deep < 2; deep++)
+                {
+                    int fills = 0;
+                    foreach (var e in sys.Emitters) if (e.Fill.Any && e.Fill.Sim.Depth > 0f == (deep == 1)) fills++;
+                    if (fills == 0) continue;
+                    w.Write(deep == 1 ? DeepFrameMark : FillFrameMark);
+                    w.Write(fills);
+                    foreach (var e in sys.Emitters)
+                    {
+                        if (!e.Fill.Any || e.Fill.Sim.Depth > 0f != (deep == 1)) continue;
+                        w.Write((sbyte)e.Index);
+                        if (deep == 1) e.Fill.Sim.WriteFrameDeep(w); else e.Fill.Sim.WriteFrame(w);
+                    }
+                }
                 return ms.ToArray();
             }
         }
@@ -881,6 +930,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             var S = sys.Strands;
             S.Clear(false);
             sys.Pools.Clear(false);
+            foreach (var e in sys.Emitters) if (e.Fill.Any) e.Fill.Sim.Empty();
             System.Func<int, int> to = x =>
             {
                 if (ids == null || x < 0) return x;
@@ -1032,6 +1082,20 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                         continue;
                     }
                     if (mark == EraMark) { LastEra = r.ReadInt32(); continue; }
+                    if (mark == FillFrameMark || mark == DeepFrameMark)
+                    {
+                        int fills = r.ReadInt32();
+                        for (int i = 0; i < fills; i++)
+                        {
+                            int em = to(r.ReadSByte());
+                            // a source that is gone: read past it
+                            var f = em >= 0 && em < sys.Emitters.Count ? sys.Emitters[em].Fill : null;
+                            if (f != null && f.Sim == null) f.Sim = new FillSim();
+                            var sim = f != null ? f.Sim : new FillSim();
+                            if (mark == DeepFrameMark) sim.ReadFrameDeep(r); else sim.ReadFrame(r);
+                        }
+                        continue;
+                    }
                     if (mark != RainFrameMark) break;
                     int rn = r.ReadInt32();
                     for (int i = 0; i < rn; i++)
@@ -1186,6 +1250,24 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         /// continuation of the last frame into the pass itself, so the end of the loop runs into its start without a jump.
         /// </summary>
         public float Blend = 0.5f;
+        /// <summary>The same for piles that keep their size (up to the whole pass): they change slowly, so they may melt slowly.</summary>
+        public float PileBlend = 1.5f;
+        private float _blendS, _blendP;      // as recorded
+
+        /// <summary>The two as text, for the scene. Without (a recording of an older version): one blend for all goo.</summary>
+        public string Blends
+        {
+            get { var c = System.Globalization.CultureInfo.InvariantCulture; return _blendS.ToString("R", c) + ";" + _blendP.ToString("R", c); }
+            set
+            {
+                _blendS = _blendP = 0f;
+                var f = (value ?? "").Split(';');
+                var c = System.Globalization.CultureInfo.InvariantCulture; var any = System.Globalization.NumberStyles.Float;
+                float s, p;
+                if (f.Length == 2 && float.TryParse(f[0], any, c, out s) && float.TryParse(f[1], any, c, out p)) { _blendS = s; _blendP = p; }
+            }
+        }
+
         public readonly List<byte[]> Tail = new List<byte[]>();
         private int _loops;
         private float _last = -1f;
@@ -1200,7 +1282,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         public float BlendTime => Tail.Count / Fps;
 
         /// <summary>The loop that ends the kept pass is starting: the goo carries on into the blend's tail, uncleared.</summary>
-        public bool KeepsGoo => Recording && Blend > 0f && _loops == Prewarm && Frames.Count > 0;
+        public bool KeepsGoo => Recording && (Blend > 0f || _piles) && _loops == Prewarm && Frames.Count > 0;
 
         public void Drop()
         {
@@ -1208,6 +1290,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             Frames.Clear();
             Tail.Clear();
             Recording = false;
+            Steady(false);
         }
 
         public void Start(GooSystem sys)
@@ -1220,28 +1303,53 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             Recording = true;
             _loops = 0;
             _last = -1f;
-            sys.ForgetLive();
-            sys.Strands.Clear(sys.ProtectPaint);
-            sys.Pools.Clear(sys.ProtectPaint);
-            foreach (var e in sys.Emitters) e.Reset();
+            _piles = sys.Emitters.Exists(e => e.Keep > 0f) && PileBlend > 0f;
+            if (sys.Emitters.Exists(e => e.Keep > 0f))
+            {
+                // from the pile that lies there: only the goo of other sources goes
+                sys.BackToLive();
+                foreach (var e in sys.Emitters)
+                    if (e.Keep <= 0f) { sys.Strands.ClearEmitter(e.Index, sys.ProtectPaint); sys.Pools.ClearEmitter(e.Index, sys.ProtectPaint); e.Reset(); e.Fill.Clear(0f); }
+            }
+            else
+            {
+                sys.ForgetLive();
+                sys.Strands.Clear(sys.ProtectPaint);
+                sys.Pools.Clear(sys.ProtectPaint);
+                foreach (var e in sys.Emitters) { e.Reset(); e.Fill.Clear(0f); }
+            }
             TimelineClock.Restart();
         }
+
+        private bool _piles;
 
         public bool Playing(GooSystem sys) => Ready && Enabled && TimelineClock.Installed;
 
         /// <summary>After each frame: keeps it while recording.</summary>
         public void Take(GooSystem sys)
         {
-            if (!Recording || !TimelineClock.IsPlaying) return;
+            if (!Recording) return;
+            Steady(TimelineClock.IsPlaying);
+            if (!TimelineClock.IsPlaying) return;
             float t = TimelineClock.PlaybackTime;
             if (_last >= 0f && t < _last - 0.02f) _loops++;
             _last = t;
-            if (_loops < Prewarm) return;
-            if (_loops > Prewarm)
+            // a moment just before the end is the first frame of the next loop, not one more of this
+            int loops = _loops, end = Mathf.RoundToInt(TimelineClock.Duration * Fps);
+            if (end > 0 && Mathf.RoundToInt(t * Fps) >= end)
+            {
+                // a pass that starts cleared has not been cleared yet at that moment
+                if (loops < Prewarm && !_piles) return;
+                loops++; t = 0f;
+            }
+            if (loops < Prewarm) return;
+            if (loops > Prewarm)
             {
                 // on into the next loop for the blend: at most half the pass
-                float most = Mathf.Min(Blend, Frames.Count / Fps * 0.5f);
-                if (_loops == Prewarm + 1 && t < most - 0.5f / Fps)
+                _blendS = Mathf.Min(Blend, Frames.Count / Fps * 0.5f);
+                _blendP = _piles ? Mathf.Max(_blendS, Mathf.Min(PileBlend, (Frames.Count - 1) / Fps)) : _blendS;
+                float most = Mathf.Max(_blendS, _blendP);
+                if (loops == Prewarm + 1 && t < most - 0.5f / Fps)
                 {
                     int j = Mathf.RoundToInt(t * Fps);
                     while (Tail.Count <= j) Tail.Add(null);
@@ -1249,14 +1357,13 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                     return;
                 }
                 Recording = false;
+                Steady(false);
+                Missing = Frames.FindAll(f => f == null).Count + Tail.FindAll(f => f == null).Count;
                 Fill(Frames);
                 Fill(Tail);
                 return;
             }
             int i = Mathf.RoundToInt(t * Fps);
-            // the moment of the wrap belongs to the next loop: never a frame past Timeline's length
-            int end = Mathf.RoundToInt(TimelineClock.Duration * Fps);
-            if (end > 0 && i >= end) return;
             while (Frames.Count <= i) Frames.Add(null);
             Frames[i] = GooState.Frame(sys, Era(sys));
             if (Ids.Length != sys.Emitters.Count) Ids = sys.Emitters.ConvertAll(e => e.Id).ToArray();
@@ -1272,7 +1379,24 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             if (last == null) frames.Clear();
         }
 
-        private int Index(float t) => Mathf.Clamp(Mathf.RoundToInt(t * Fps), 0, Frames.Count - 1);
+        private bool _steady;
+
+        /// <summary>While it records, each frame is exactly 1/60 s however long it takes: a hitch would lose frames of the loop.</summary>
+        private void Steady(bool on)
+        {
+            if (on == _steady) return;
+            if (on && Time.captureFramerate != 0) return;            // an export does this already
+            if (on) Time.captureFramerate = (int)Fps;
+            else if (Time.captureFramerate == (int)Fps) Time.captureFramerate = 0;
+            _steady = on;
+        }
+
+        public int Missing;      // frames the game skipped while this was recorded
+
+        private int Index(float t) => Mathf.Clamp(Mathf.RoundToInt(Within(t) * Fps), 0, Frames.Count - 1);
+
+        /// <summary>The last half frame of the loop shows the first frame of the next, not the last one twice.</summary>
+        private float Within(float t) => Frames.Count > 1 && Mathf.RoundToInt(t * Fps) >= Frames.Count && Mathf.Abs(Frames.Count - TimelineClock.Duration * Fps) < 0.6f ? 0f : t;
 
         public void Show(GooSystem sys)
         {
@@ -1296,17 +1420,20 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         /// <summary>
         /// At `t` in the seam: the pass's own frame, drawn at `w`, and the continuation of the pass's last frame, at 1 - w.
         /// </summary>
-        public bool Blending(float t, out float w, out byte[] pass, out byte[] tail)
+        public bool Blending(float t, out float w, out float wp, out byte[] pass, out byte[] tail)
         {
-            w = 1f; pass = tail = null;
+            w = wp = 1f; pass = tail = null;
             if (Recording || Tail.Count == 0 || Frames.Count == 0) return false;
             float T = BlendTime;
+            t = Within(t);
             int j = Mathf.RoundToInt(t * Fps);
             if (t >= T || j >= Tail.Count) return false;
             pass = Frames[Index(t)]; tail = Tail[j];
             if (pass == null || tail == null) return false;
             // eased, so neither picture comes or goes with a kink
-            w = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / T));
+            float s = _blendP > 0f ? _blendS : T, l = _blendP > 0f ? _blendP : T;
+            w = s > 0f ? Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / s)) : 1f;
+            wp = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / l));
             return true;
         }
     }

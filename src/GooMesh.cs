@@ -24,6 +24,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         private readonly List<int> _t = new List<int>();
 
         private float[] _f = new float[0], _z = new float[0], _w = new float[0], _r = new float[0], _near = new float[0], _h = new float[0], _s = new float[0];
+        // 0.21.0: the goo behind the nearest one, as in the shaders: it fills what the nearest leaves empty round itself
+        private float[] _bz = new float[0], _bw = new float[0], _br = new float[0], _bs = new float[0], _bh = new float[0];
         private int[] _at = new int[0], _ex = new int[0], _ey = new int[0];
         private int _gw, _gh;
 
@@ -121,9 +123,11 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             if (_f.Length < cells)
             {
                 _f = new float[cells]; _z = new float[cells]; _w = new float[cells]; _r = new float[cells]; _near = new float[cells]; _h = new float[cells]; _s = new float[cells];
+                _bz = new float[cells]; _bw = new float[cells]; _br = new float[cells]; _bs = new float[cells]; _bh = new float[cells];
                 _at = new int[cells]; _ex = new int[cells]; _ey = new int[cells];
             }
             System.Array.Clear(_f, 0, cells); System.Array.Clear(_z, 0, cells); System.Array.Clear(_w, 0, cells); System.Array.Clear(_r, 0, cells); System.Array.Clear(_s, 0, cells);
+            System.Array.Clear(_bz, 0, cells); System.Array.Clear(_bw, 0, cells); System.Array.Clear(_br, 0, cells); System.Array.Clear(_bs, 0, cells); System.Array.Clear(_bh, 0, cells);
             for (int i = 0; i < cells; i++) { _near[i] = 1e6f; _at[i] = -1; _ex[i] = -1; _ey[i] = -1; }
 
             _ox = ox; _oy = oy; _range = range;
@@ -168,12 +172,17 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                             float far = q.d + Mathf.Clamp(dx * q.lx + dy * q.ly, -q.lim, q.lim);
                             if (pass == 0)
                             {
-                                if (d2 < (q.film > 0f ? 0.12f : 0.6f) && far < _near[c]) _near[c] = far;
+                                if (d2 < (q.film > 0f ? 0.12f : 0.98f) && far < _near[c]) _near[c] = far;
                                 continue;
                             }
                             float behind = far - _near[c] - 1.5f * q.rad - 0.08f * q.film;
                             float k = (1f - d2) * (1f - d2);
-                            if (behind > range) k *= Mathf.Clamp01(2f - behind / range);
+                            if (behind > range)
+                            {
+                                if (q.hole > 0f) _bh[c] += k * q.hole;
+                                else { float bw = k * q.weight; _bs[c] += bw; _bz[c] += bw * far; _bw[c] += bw * q.white; _br[c] += bw * q.rad; }
+                                k *= Mathf.Clamp01(2f - behind / range);
+                            }
                             if (q.hole > 0f) { _f[c] -= k * q.hole * Mathf.Max(1f, _f[c]); continue; }
                             float w = k * q.weight;
                             _f[c] += w; _s[c] += w; _z[c] += w * far; _w[c] += w * q.white; _r[c] += w * q.rad;
@@ -190,6 +199,11 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             int end = to * _gw;
             for (int c = from * _gw; c < end; c++)
             {
+                if (_bs[c] > 1e-6f && _f[c] < iso)
+                {
+                    float bf = _bs[c] - _bh[c] * Mathf.Max(1f, _bs[c]);
+                    if (bf >= iso) { _f[c] = bf; _s[c] = _bs[c]; _z[c] = _bz[c]; _w[c] = _bw[c]; _r[c] = _br[c]; }
+                }
                 if (_s[c] <= 1e-6f) { _h[c] = 0f; continue; }
                 float f = _f[c];
                 float sum = _s[c];

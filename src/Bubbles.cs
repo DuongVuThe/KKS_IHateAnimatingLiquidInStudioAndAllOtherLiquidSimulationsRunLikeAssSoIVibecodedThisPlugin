@@ -275,14 +275,14 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                     if ((b.P - _was[i]).sqrMagnitude < 1e-12f) { _land[i] = true; _hit[i] = new GooHit { Surf = b.Surf, At = b.At, Normal = b.N, Point = b.P - b.N * lift }; continue; }
                     Vector3 foot = b.P - b.N * lift;
                     if (b.Surf >= 0) _land[i] = skin.ClosestOn(b.Surf, foot, 0.03f + lift, b.N, out _hit[i]);
-                    else _land[i] = skin.Closest(foot, 0.03f + lift, 0.03f, out _hit[i], b.Em);
+                    else _land[i] = skin.Nearest(foot, 0.03f + lift, 0.03f, out _hit[i], b.Em, true);
                     continue;
                 }
                 if (_sys.Emitters[b.Em][Pm.BbTouch] <= 0.5f) continue;
                 if (b.St == 1)
                 {
                     // a clinging one is only kept out of the body
-                    _land[i] = skin.Closest(b.P, lift, 0.025f, out _hit[i], b.Em) && _hit[i].Dist < lift;
+                    _land[i] = skin.Nearest(b.P, lift, 0.025f, out _hit[i], b.Em, true) && _hit[i].Dist < lift;
                     continue;
                 }
                 float at;

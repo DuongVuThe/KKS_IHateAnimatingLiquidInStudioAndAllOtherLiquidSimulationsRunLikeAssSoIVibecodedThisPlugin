@@ -10,11 +10,11 @@ Pictures and clips on this page were made in Koikatsu Studio. Koikatsu Sunshine 
 
 **What you can make**
 
-4. [Pour, squirt, burst, fade burst](#4-pour-squirt-burst-fade-burst)
+4. [Pour, squirt, burst, fade burst](#4-pour-squirt-burst-fade-burst), and [fill an unseen ball or bottle](#fill-an-unseen-ball-or-bottle)
 5. [Strings](#5-strings)
 6. [Painting by hand](#6-painting-by-hand)
 7. [Rain](#7-rain)
-8. [Puddles and baths](#8-puddles-and-baths)
+8. [Puddles and baths](#8-puddles-and-baths), and [an ocean](#an-ocean)
 9. [Bubbles](#9-bubbles)
 
 **Finishing**
@@ -33,6 +33,8 @@ Pictures and clips on this page were made in Koikatsu Studio. Koikatsu Sunshine 
 1. Copy the DLL for your game to `BepInEx/plugins`. The name of the Koikatsu one starts with `KK_`, the Koikatsu Sunshine one with `KKS_`.
 2. Start Studio (`CharaStudio.exe`).
 3. Press **Ctrl+Alt+G**. The window opens. The same keys close it.
+
+The **−** button at the top right minimizes the window to a small **Goo** button, so you see your scene. Drag the button wherever you like. Click it, or press **Ctrl+Alt+G**, and the window is back. **×** closes the window.
 
 You can change the keys in the BepInEx settings (`WindowHotkey`). If you want to animate goo, install the Timeline plugin as well.
 
@@ -79,6 +81,14 @@ Each page has sections that fold when you click their title. **Reset** in a titl
 
 Drag the title to move the window. Drag the triangle in the bottom right corner to make it larger or smaller.
 
+### Shortcuts
+
+You can put these on keys of your own: **Clear this**, **Clear all**, **Start or stop drawing**, **Next goo** and **Previous goo**.
+
+None of them has a key at first. Set the ones you want in the plugin settings (F1 in Studio, if you have the Configuration Manager), under **Shortcuts**. They also work while the window is closed. **Start or stop drawing** opens it, because the brush needs it.
+
+A letter key does nothing while you type in a box. Press **Enter** or **Esc** to leave the box.
+
 ### A slider row
 
 ![A slider row](media/w_slider.png)
@@ -99,13 +109,27 @@ O and K are there only when the Timeline plugin is installed.
 | Page | What is on it |
 |---|---|
 | **Source** | What it is (goo, rain or puddle), its name, what it sits on and which way it points |
-| **Shooting** | Settings of POUR, SQUIRT, BURST, FADE BURST and BUBBLES. For rain this page is called **Rain**, for a puddle **Puddle** |
+| **Shooting** | Settings of POUR, SQUIRT, BURST, FADE BURST, FILL and BUBBLES. For rain this page is called **Rain**, for a puddle **Puddle** |
 | **Strings** | How strings stretch and snap, and STRINGS between two points |
 | **Landing** | How goo sticks, slides, drips and piles up |
 | **Look** | Colour, opacity, shading, outline, draw order |
 | **Surfaces** | What goo lands on, the paint brushes, and two-point strings |
 | **Timeline** | Keys, loops, and recording a pass |
 | **Speed** | How long goo takes per frame, and how to make it lighter |
+
+### Outside only
+
+Goo lands on both sides of an item. If a source sits inside something, its goo is caught at the wall and never gets out.
+
+To let it out, open the **Surfaces** page and press **Outside only** in the row of that item. Goo from inside then flies out through the wall. If it falls back onto the item, it lands on the outside as usual.
+
+![The button in the row of an item](media/w_outside.png)
+
+![Red: Outside only is on. Blue: it is off](media/outside.gif)
+
+- Each source has its own setting for each item or character.
+- The outside is the side you see. A room is seen from inside, so goo lands on its inner walls.
+- A flat sheet has one outer side. Goo that comes from behind goes through it.
 
 ### Presets
 
@@ -138,6 +162,58 @@ To keep your own settings, type a name under **YOURS** and press **Save new**.
 - By default it flies through everything. Switch **Pass through surfaces** off if it should land.
 
 **Which way does it point?** On the **Source** page, click the button that says **-Y** to go through the six directions. **Aim up/down** and **Aim left/right** turn it further. Turning the folder in Studio works too.
+
+### Fill an unseen ball or bottle
+
+**FILL** pumps goo hard into a ball or a bottle that nobody sees. You look into half of it, as if it was cut open: goo shoots in, bursts apart at the far end, runs down the curved inside in thick arms and fills the shape up.
+
+![Goo pumped into a ball, twice](media/fill.gif)
+
+1. Make a source on a folder. The opening of the shape is at the source, and the shape points where the source aims. For a ball above its opening, turn **Aim up/down** until it points up.
+2. On the **Shooting** page open the **FILL SHAPE** section. A dotted line shows the shape. You see it only while this section is open, and never in pictures or videos.
+3. Click **Sphere**, **Bottle**, **Flask** or **Glass**, and change the shape with the sliders.
+4. Press **FILL**. Press it again for more.
+
+![The sections FILL and FILL SHAPE](media/w_fill.png)
+
+The clips use the look **Folded cream** (**Look** page). It shows the folds best.
+
+**The goo** (section **FILL**)
+
+- **Amount** is how much one press pumps in, in percent of the shape. The line above the sliders says how full it is.
+- **Strength** is how fast it shoots in. **Duration** is how long one shot takes.
+- **Thickness** goes from water (0) over cream (0.5) and honey (0.8) to a lump (1).
+- **Walls first** pulls the goo along the walls before it fills the middle. **Cling** is how much stays hanging on them.
+- **Layer** is how thick goo lies on the back wall before it slides down. **Aim to the back** sends the stream to the far end (0) or straight on to the back wall (1).
+- **Folds** draws streaks and creases into the goo. **Flat tones** goes from soft shading (0) to a few clear tones, like a drawing (1).
+- **Gravity** is how strongly it is pulled down; at 0 it floats. **Gravity direction** turns "down" to the side or upwards. When you turn it, the goo lets go of the wall for a moment, runs over and settles again. With **Gravity turns with the shape** on, "down" turns along when you turn the source.
+
+![The same goo with gravity turned to the side, and upwards](media/fillgravity.gif)
+
+**The stream** (also in **FILL**)
+
+- **Surges:** one press comes in several strong pushes. 0 = the same force all the time.
+- **Ragged:** lumps, thin parts, cords and loose drops. 0 = a smooth stream.
+- **Splash:** how hard it bursts apart where it lands. 0 = it spreads out softly.
+- **Threads:** thin threads and drips that hang from the goo. 0 = none.
+
+![Left: these four sliders at 0. Right: as they are set at the start. Half speed](media/fillstream.gif)
+
+**The shape** (section **FILL SHAPE**)
+
+- **Size** makes all of it bigger or smaller, and the goo in it too, as if you scale an item. 1 = the size the other sliders say.
+- **Roundness** goes from a flat bottom, as a bottle has (0), over a round bottom (1) to round all over, as a ball (2).
+- **Depth** makes the shape round at the back. At 0 it is a flat slice, and the sliders of the stream, **Aim to the back**, **Layer**, **Folds** and **Flat tones** do nothing. A new **Depth** counts from the next time the shape is empty.
+
+- Every slider can have Timeline keys. When the shape changes, its walls push the goo along.
+- **Opening** goes from closed to open. While it is open, goo runs out of it and becomes ordinary goo that hangs, drips and lands.
+- **Stretch** makes the walls give way, like a balloon. At 0 they are hard, like glass.
+- **Turn to the camera** keeps the flat side towards you. Switch it off for a shape that lies on its side while the camera goes round it.
+- **Draw over everything** shows the goo even when something is in front of it.
+
+![A bottle squeezed with keys: the goo is pushed up, and part of it stays on the wall when the bottle is let go](media/fillsqueeze.gif)
+
+A shape that gets fuller in every loop can't loop by itself. Switch on **Clear at loop start** on the **Timeline** page, or start with a full shape and an open **Opening**.
 
 ## 5. Strings
 
@@ -236,6 +312,63 @@ The faster something hits the water, the higher the waves. A hard hit splashes.
 - **Splash amount** is how much water a hard hit throws up. 0 is none.
 - **CALM** stops the ripples at once.
 
+### Reflections in the water
+
+![Two balls and a stream of goo; their reflection fades in](media/mirror.gif)
+
+1. On the **Puddle** page switch on **Mirror the scene**.
+2. Set how strong it is with **Mirror strength**: 0 is none, 1 makes the water a full mirror.
+
+Characters, items, goo and the map are reflected, and waves bend the picture. Both settings can be keyed in Timeline.
+
+Studio draws the scene once more for each puddle that does this, so use it on one or two puddles, not on ten. **Sky reflection** is something else: a light tint that costs nothing.
+
+### An ocean
+
+![High waves with foam on the open sea](media/sea.gif)
+
+A puddle can become a sea, a beach or a clear lagoon.
+
+1. Make a puddle and choose **Rectangle** on the **Puddle** page.
+2. In the **OCEAN** section press **Calm**, **Rough**, **Storm**, **Beach** or **Lagoon**.
+3. Make **Size X** and **Size Z** big. With **Sea waves** above 0 their sliders go up to 100 m.
+4. Press the button once more. It fits the waves to the new size.
+5. On the **Surfaces** page add the characters and items that stand in the water. They get foam around them, and waves splash against them.
+
+![The OCEAN section](media/w_ocean.png)
+
+- **Sea waves** is how high the waves are. 0 turns the ocean off.
+- **Wave length** is how far apart they are, and **Direction** where they roll to.
+- **Mixed directions** goes from neat rows (0) to a confused sea (1).
+- **Whitecaps** is how many waves turn white, **Foam trails** how long the foam stays, and **Foam size** how big its holes are.
+
+**Clear water**
+
+![A lagoon with light playing on the bottom](media/lagoon.gif)
+
+**Water clarity** is how many metres you see into the water. It takes the place of **See-through** on the **Look** page. What you see down there depends on **See the real bottom**:
+
+- **Off:** the water lies on a flat floor. The floor shows as if it was as deep as **Depth** says.
+- **On:** the water is above a real seabed or pool. Things fade the deeper they are.
+
+**A beach**
+
+![Waves run up a beach and leave wet sand](media/beach.gif)
+
+**Beach** puts a shore at the front side of the puddle's folder. Turn the folder to turn the beach.
+
+- **Shore** is how wide the shallow water is. 0 = open sea.
+- **Breakers** is how much the waves rise and break there.
+- **Wash** is how far the water runs up the sand, and **Wet sand** how many seconds the sand takes to dry.
+- **Beach slope** tilts the sand side, for a beach that isn't flat.
+
+**Good to know**
+
+- The waves fit into Timeline's length, so a loop has no seam.
+- You can key most of these sliders. Don't key **Wave length**, **Direction** and **Sea speed**: the waves race while they change.
+- The water is made to be seen from above. There is no view from under it, and waves don't curl over.
+- Water hides see-through things such as stockings? Try a higher **Draw order**.
+
 ### Paint a puddle
 
 ![Painting a puddle, a second stroke that joins it, and a ball dropped in](media/paintpuddle.gif)
@@ -295,6 +428,12 @@ Goo is drawn over everything see-through, so it shows in front of a glass that i
 
 ![Goo behind glass with Last and with 3000](media/order.png)
 
+### Goo in mirrors
+
+Goo shows in Studio's mirror items by itself. To switch that off, set **GooInMirrors** to off in the plugin settings.
+
+It doesn't show in reflections that work another way: shiny floors made by a screen effect, and reflection probes. Goo with an item's material can look wrong in a mirror, because it is shaped for the main camera.
+
 ### Goo with any shader
 
 Under **DRAWN WITH** choose **Material of an item (any shader)**, select an item and press **Set to selected item**. The goo becomes a mesh with that item's material. Change the shader, colours and textures on the item with MaterialEditor. The item can be hidden.
@@ -321,6 +460,18 @@ Triggers (squirt, burst, strings, clear) fire once each time their value goes fr
 ### Loops
 
 Goo that is left over goes on into the next loop. To start clean each time, switch on **Clear at loop start** on the **Timeline** page.
+
+### Loop a growing pile
+
+A pile gets bigger as long as you pour on it, so it can't loop by itself. **The pile keeps its size** solves that: what lands on the pile is taken away from inside it.
+
+1. Pour until the pile is as big as you want it.
+2. On the **Timeline** page open the **RECORD** section and switch on **The pile keeps its size**.
+3. Keep pouring through the whole loop, and press **Record a pass**. The pile that is lying there stays.
+
+![A pile that loops while goo is poured on it](media/pileloop.gif)
+
+**Pile blend** is the time in which the end of the pile melts into its start. If you still see the pile change at the loop point, make it longer and record again.
 
 ### Record a pass
 
@@ -367,14 +518,19 @@ Your own presets are kept in `BepInEx/config`, in `StringGoo.presets.txt` and `S
 |---|---|
 | Nothing comes out | Check on the **Source** page that the source sits on something, and that **Freeze** is off |
 | Goo falls through an item or character | Select it and press **Add selected** on the **Surfaces** page. Each source has its own list |
+| FILL adds nothing more | The shape is full and closed. Open **Opening**, make the shape bigger, or press **Clear this** |
 | Goo comes out the wrong way | Click the **-Y** button on the **Source** page |
 | Goo lands in the air, or under the floor | Set **Floor height** on the **Surfaces** page |
 | A puddle on an item can't be seen | Raise **Draw order** on the **Puddle** page |
+| Goo doesn't show in a reflection | It shows in mirror items and in puddles with **Mirror the scene**, not in shiny floors made by a screen effect |
+| A shortcut does nothing | You are still typing in a box: press **Enter**. Or it has no key yet |
 | Goo shows in front of glass | Set **DRAW ORDER** to 3000 on the **Look** page |
 | Old goo disappears | The source reached **Max blobs** (Speed page), or goo reached its **Lifetime** (Shooting page) |
 | The camera doesn't turn | The brush is on. Hold **Ctrl** and drag, or switch it off |
 | Timeline doesn't list a slider | Press **O** in the slider's row |
-| Goo piles up from loop to loop | Switch on **Clear at loop start** |
+| Goo piles up from loop to loop | Switch on **Clear at loop start**, or **The pile keeps its size** in the **RECORD** section |
+| Goo doesn't come out of an item it starts in | Press **Outside only** in the item's row on the **Surfaces** page |
+| Goo falls through an item from one side | **Outside only** is on for that item |
 | The video looks different from the screen | Record a pass first |
 | Two-point strings fly about | Switch on **No physics (keeps its shape)** |
 

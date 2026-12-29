@@ -83,7 +83,11 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         private static readonly int NearId = Shader.PropertyToID("_GooNear"), FieldId = Shader.PropertyToID("_GooField");
         private static readonly int TexelId = Shader.PropertyToID("_GooFieldTexel");
         private static readonly int ColStr = Shader.PropertyToID("_GooColStr"), ColPool = Shader.PropertyToID("_GooColPool"), ColId = Shader.PropertyToID("_GooColour");
-        private readonly RenderTargetIdentifier[] _two = new RenderTargetIdentifier[2], _three = new RenderTargetIdentifier[3];
+        // 0.21.0: the goo behind the nearest one, drawn first
+        private static readonly int BackStr = Shader.PropertyToID("_GooBackStr"), BackPool = Shader.PropertyToID("_GooBackPool"), BackId = Shader.PropertyToID("_GooBack");
+        private static readonly int BackColStr = Shader.PropertyToID("_GooBackColStr"), BackColPool = Shader.PropertyToID("_GooBackColPool"), BackColId = Shader.PropertyToID("_GooBackCol");
+        private static readonly int BackGoneStr = Shader.PropertyToID("_GooBackGoneStr"), BackGonePool = Shader.PropertyToID("_GooBackGonePool"), BackGoneId = Shader.PropertyToID("_GooBackGone");
+        private readonly RenderTargetIdentifier[] _four = new RenderTargetIdentifier[4], _six = new RenderTargetIdentifier[6];
         private static readonly int GoneStr = Shader.PropertyToID("_GooGoneStr"), GonePool = Shader.PropertyToID("_GooGonePool"), GoneId = Shader.PropertyToID("_GooGone");
         /// <summary>For the tests: batches of the last render that had goo turning see-through.</summary>
         public int GoneBatches;
@@ -103,12 +107,23 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         public Shader PuddleShader;
         /// <summary>0.20.0: the same for puddles with a Draw order of their own.</summary>
         public Shader PuddleLate;
+        /// <summary>0.25.0: puddles with Sea waves, the picture of their foam, and its lace.</summary>
+        public Shader SeaShader, SeaLate, SeaFoam;
+        public Texture2D SeaLace;
         public Shader RainTrailShader;
         /// <summary>0.11.0: rain's splash pictures and wet patches, and the pictures they are cut from.</summary>
         public Shader RainSplashShader, WetPatchShader;
         public Texture2D RainAtlas;
         /// <summary>0.14.0: the bubbles of BUBBLES.</summary>
         public Shader BubbleShader;
+        /// <summary>0.23.0: goo in flat shapes (FILL), and the sources that have some now (null: none).</summary>
+        public Shader FillShader;
+        public List<Emitter> Fills;
+
+        private void RecordFills(CommandBuffer cb, Vector3 v, Color light)
+        {
+            for (int i = 0; i < Fills.Count; i++) { var d = Fills[i].Fill.Drawn; if (d != null && d.Any) d.Record(cb, v, light); }
+        }
 
         public bool Load()
         {
@@ -133,13 +148,21 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                         _ok = true;
                         // 0.7.0: without it, goo with a render queue is drawn last as before
                         var pl = bundle.LoadAsset<Shader>("GooPlace");
-                        _place = pl != null && pl.isSupported && _composite.passCount > 1 ? pl : null;
+                        _place = pl != null && pl.isSupported && _composite.passCount > 3 ? pl : null;
                         if (_place == null) GooPlugin.Log.LogWarning("The shader for render queues did not load; goo is drawn last");
                         // 0.10.0: the water of a puddle source
                         var pu = bundle.LoadAsset<Shader>("GooPuddle");
                         PuddleShader = pu != null && pu.isSupported ? pu : null;
                         var pl2 = bundle.LoadAsset<Shader>("GooPuddleLate");
                         PuddleLate = pl2 != null && pl2.isSupported ? pl2 : null;
+                        var s1 = bundle.LoadAsset<Shader>("GooSea"); var s2 = bundle.LoadAsset<Shader>("GooSeaLate"); var s3 = bundle.LoadAsset<Shader>("GooSeaFoam");
+                        SeaLace = bundle.LoadAsset<Texture2D>("SeaFoam");
+                        if (s1 != null && s1.isSupported && s3 != null && s3.isSupported && SeaLace != null)
+                        {
+                            SeaShader = s1; SeaLate = s2 != null && s2.isSupported ? s2 : null; SeaFoam = s3;
+                            SeaLace.hideFlags = HideFlags.DontUnloadUnusedAsset;
+                        }
+                        else GooPlugin.Log.LogWarning("The sea's shaders did not load; puddles with Sea waves are drawn as plain water");
                         if (PuddleShader == null) GooPlugin.Log.LogWarning("The puddle shader did not load; puddles are not drawn");
                         var rt = bundle.LoadAsset<Shader>("GooRainTrail");
                         RainTrailShader = rt != null && rt.isSupported ? rt : null;
@@ -152,6 +175,9 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                         var bs = bundle.LoadAsset<Shader>("GooBubble");
                         BubbleShader = bs != null && bs.isSupported ? bs : null;
                         if (BubbleShader == null) GooPlugin.Log.LogWarning("The bubble shader did not load; bubbles are not drawn");
+                        var fi = bundle.LoadAsset<Shader>("GooFill");
+                        FillShader = fi != null && fi.isSupported ? fi : null;
+                        if (FillShader == null) GooPlugin.Log.LogWarning("The shader for FILL did not load; goo in a shape is not drawn");
                         RainAtlas = bundle.LoadAsset<Texture2D>("RainAtlas");
                         if (RainAtlas != null) { RainAtlas.wrapMode = TextureWrapMode.Clamp; RainAtlas.hideFlags = HideFlags.DontUnloadUnusedAsset; }
                         if (RainSplashShader == null || WetPatchShader == null || RainAtlas == null) GooPlugin.Log.LogWarning("Rain splash pictures did not load; rain is drawn without splashes or wet patches");
@@ -382,11 +408,62 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             if (_cbEarly != null) _cbEarly.Clear();
             foreach (var x in _batches) if (x.Placer != null) x.Placer.Hide();
             GoneBatches = 0;
-            if (!_ok || (Count == 0 && !bubbles.Any)) return;
+            if (!_ok || (Count == 0 && !bubbles.Any && Fills == null)) return;
             Vector3 v; Color light;
             LightFor(cam, out v, out light);
-            if (Count > 0) RecordGoo(cam, scene, v, light);
+            if (Fills != null) RecordFills(_cb, v, light);
+            if (Count > 0) RecordGoo(cam, _cb, scene, v, light);
             if (bubbles.Any) bubbles.Record(_cb, v, light);
+        }
+
+        // ------------------------------------------------------------------ 0.21.0: mirrors
+
+        private static readonly int MirrorId = Shader.PropertyToID("_GooMirror");
+        private CommandBuffer _cbMirror;
+        private Camera _mirror;
+        private DepthTextureMode _mirrorHad;
+
+        /// <summary>For the tests: renders of mirrors goo was drawn in.</summary>
+        public int MirrorsDone;
+
+        /// <summary>A mirror's camera is about to look what it sees: it gets a depth texture and the goo's commands.</summary>
+        public void MirrorBegin(Camera cam)
+        {
+            MirrorEnd(_mirror);
+            _mirror = cam;
+            _mirrorHad = cam.depthTextureMode;
+            cam.depthTextureMode = _mirrorHad | DepthTextureMode.Depth;
+            if (_cbMirror == null) _cbMirror = new CommandBuffer { name = GooPlugin.Name + " (mirror)" };
+            _cbMirror.Clear();
+            cam.AddCommandBuffer(At, _cbMirror);
+        }
+
+        /// <summary>It is about to draw. Goo with a render queue is drawn last here: its image is the studio camera's.</summary>
+        public void MirrorRecord(Camera cam, GooLook scene, BubbleDraw bubbles)
+        {
+            if (cam == null || cam != _mirror) return;
+            Shader.SetGlobalFloat(MirrorId, 1f);
+            _cbMirror.Clear();
+            if (!_ok) return;
+            Vector3 v; Color light;
+            LightFor(cam, out v, out light);
+            if (Fills != null) RecordFills(_cbMirror, v, light);
+            if (Count > 0) RecordGoo(cam, _cbMirror, scene, v, light);
+            if (bubbles.Any) bubbles.Record(_cbMirror, v, light);
+            MirrorsDone++;
+        }
+
+        /// <summary>It has drawn: all as it was.</summary>
+        public void MirrorEnd(Camera cam)
+        {
+            if (cam != _mirror) return;
+            Shader.SetGlobalFloat(MirrorId, 0f);
+            if (_mirror != null)
+            {
+                _mirror.RemoveCommandBuffer(At, _cbMirror);
+                _mirror.depthTextureMode = _mirrorHad;
+            }
+            _mirror = null;
         }
 
         /// <summary>The light goo and bubbles are drawn with: its direction as the camera sees it, and its colour.</summary>
@@ -403,7 +480,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             light = new Color(Mathf.Clamp(light.r * 0.8f + amb.r * 0.4f, 0f, 1.15f), Mathf.Clamp(light.g * 0.8f + amb.g * 0.4f, 0f, 1.15f), Mathf.Clamp(light.b * 0.8f + amb.b * 0.4f, 0f, 1.15f), 1f);
         }
 
-        private void RecordGoo(Camera cam, GooLook scene, Vector3 v, Color light)
+        private void RecordGoo(Camera cam, CommandBuffer to, GooLook scene, Vector3 v, Color light)
         {
             if (!_split && _one.Opacity <= 0.001f) return;
 
@@ -426,7 +503,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
 
             if (!_split)
             {
-                Batch1(cam, Splats, Count, _buffer, _field, _composite, _one, rect, w, h, v, light, _only < _nb ? _batches[_only].Placer : null);
+                Batch1(cam, to, Splats, Count, _buffer, _field, _composite, _one, rect, w, h, v, light, to == _cb && _only < _nb ? _batches[_only].Placer : null);
                 return;
             }
             // looks apart: each its own field, the furthest first, so the nearer goo is drawn over it
@@ -447,7 +524,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             {
                 Vector4 r;
                 if (!ScreenRect(cam, x.S, x.N, out r)) continue;
-                Batch1(cam, x.S, x.N, x.Buf, x.Field, x.Comp, x.Look, r, w, h, v, light, x.Placer);
+                Batch1(cam, to, x.S, x.N, x.Buf, x.Field, x.Comp, x.Look, r, w, h, v, light, to == _cb ? x.Placer : null);
             }
         }
 
@@ -455,10 +532,10 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         /// One field and its cut into goo, with one look. With a placer (the look has a render queue) the goo is cut into
         /// an image and a depth image before the opaque pass, and the placer lays them over the screen at its queue.
         /// </summary>
-        private void Batch1(Camera cam, Splat[] splats, int count, ComputeBuffer buffer, Material field, Material composite, GooLook k, Vector4 rect, int w, int h, Vector3 v, Color light, GooPlacer placer)
+        private void Batch1(Camera cam, CommandBuffer to, Splat[] splats, int count, ComputeBuffer buffer, Material field, Material composite, GooLook k, Vector4 rect, int w, int h, Vector3 v, Color light, GooPlacer placer)
         {
             bool placed = placer != null && Queued(k);
-            var cb = placed ? EarlyCb() : _cb;
+            var cb = placed ? EarlyCb() : to;
             RenderTexture img = null, dep = null;
             bool depth = k.WriteDepth > 0.5f;
             if (placed)
@@ -481,6 +558,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             depthRef /= (count + 15) / 16;
             field.SetFloat("_GooDepthRef", depthRef);
             composite.SetFloat("_GooDepthRef", depthRef);
+            composite.SetFloat("_GooRange", Mathf.Max(0.002f, k.MergeRange));
             k.Apply(composite);
             composite.SetVector("_LightDirView", v);
             composite.SetColor("_SceneLight", light);
@@ -517,43 +595,50 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 cb.ClearRenderTarget(false, true, new Color(1e6f, 0f, 0f, 0f));
                 cb.DrawProcedural(Matrix4x4.identity, field, layer * 2, MeshTopology.Triangles, verts, 1);
                 cb.SetGlobalTexture(NearId, near);
-                int gid = layer == 1 ? GonePool : GoneStr;
+                int gid = layer == 1 ? GonePool : GoneStr, bid = layer == 1 ? BackPool : BackStr, bcol = layer == 1 ? BackColPool : BackColStr, bgid = layer == 1 ? BackGonePool : BackGoneStr;
+                cb.GetTemporaryRT(bid, w, h, 0, FilterMode.Bilinear, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear);
+                cb.GetTemporaryRT(bcol, w, h, 0, FilterMode.Bilinear, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear);
+                var t = gone ? _six : _four;
+                t[0] = fid; t[1] = col; t[2] = bid; t[3] = bcol;
                 if (gone)
                 {
                     cb.GetTemporaryRT(gid, w, h, 0, FilterMode.Bilinear, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear);
-                    _three[0] = fid; _three[1] = col; _three[2] = gid;
-                    cb.SetRenderTarget(_three, fid);
+                    cb.GetTemporaryRT(bgid, w, h, 0, FilterMode.Bilinear, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear);
+                    t[4] = gid; t[5] = bgid;
                 }
-                else
-                {
-                    _two[0] = fid; _two[1] = col;
-                    cb.SetRenderTarget(_two, fid);
-                }
+                cb.SetRenderTarget(t, fid);
                 cb.ClearRenderTarget(false, true, Color.clear);
                 cb.DrawProcedural(Matrix4x4.identity, field, layer * 2 + 1, MeshTopology.Triangles, verts, 1);
                 cb.SetGlobalTexture(FieldId, fid);
                 cb.SetGlobalTexture(ColId, col);
-                if (gone) cb.SetGlobalTexture(GoneId, gid);
+                cb.SetGlobalTexture(BackId, bid);
+                cb.SetGlobalTexture(BackColId, bcol);
+                if (gone) { cb.SetGlobalTexture(GoneId, gid); cb.SetGlobalTexture(BackGoneId, bgid); }
                 if (!placed)
                 {
                     cb.SetRenderTarget(BuiltinRenderTextureType.CameraTarget);
+                    cb.DrawProcedural(Matrix4x4.identity, composite, 2, MeshTopology.Triangles, 6, 1);
                     cb.DrawProcedural(Matrix4x4.identity, composite, 0, MeshTopology.Triangles, 6, 1);
                 }
                 else
                 {
                     // the same cut, into the image; premultiplied, so laid over the scene later it is the same
                     cb.SetRenderTarget(img);
+                    cb.DrawProcedural(Matrix4x4.identity, composite, 2, MeshTopology.Triangles, 6, 1);
                     cb.DrawProcedural(Matrix4x4.identity, composite, 0, MeshTopology.Triangles, 6, 1);
                     if (depth)
                     {
                         cb.SetRenderTarget(dep);
+                        cb.DrawProcedural(Matrix4x4.identity, composite, 3, MeshTopology.Triangles, 6, 1);
                         cb.DrawProcedural(Matrix4x4.identity, composite, 1, MeshTopology.Triangles, 6, 1);
                     }
                 }
                 cb.ReleaseTemporaryRT(near);
                 cb.ReleaseTemporaryRT(fid);
                 cb.ReleaseTemporaryRT(col);
-                if (gone) cb.ReleaseTemporaryRT(gid);
+                cb.ReleaseTemporaryRT(bid);
+                cb.ReleaseTemporaryRT(bcol);
+                if (gone) { cb.ReleaseTemporaryRT(gid); cb.ReleaseTemporaryRT(bgid); }
             }
             if (placed) placer.Show(cam, rect, img, dep, Mathf.RoundToInt(k.Queue), depth);
         }
@@ -617,6 +702,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         {
             if (_cam != null && _cb != null) _cam.RemoveCommandBuffer(At, _cb);
             if (_earlyCam != null && _cbEarly != null) _earlyCam.RemoveCommandBuffer(Early, _cbEarly);
+            MirrorEnd(_mirror);
             _cam = null; _earlyCam = null;
             _buffer?.Release();
             _buffer = null;

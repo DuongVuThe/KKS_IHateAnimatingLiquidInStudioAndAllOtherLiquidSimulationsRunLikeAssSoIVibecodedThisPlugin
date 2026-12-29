@@ -18,6 +18,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         public int Mate, MateOrder;                 // pool piece its neighbour melted into
         public float Draw;                          // seconds left in which its string is still being thrown out: nothing holds it back
         public float Ignore;                        // seconds during which surfaces are ignored
+        public sbyte Side;                          // 0.22.0, of things that are outside only: 0 = not known, 1 = it is outside, 2 = on its way out
+        public short Of;                            // outside of which mesh, when Side is 1
         public int Surf;                            // index of the item mesh it lies on, -1 = none or a plane
         public Anchor At;
         public Vector3 N;
@@ -589,6 +591,9 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         /// <summary>How fat it is next to a fresh rope; 1 = as it left the source.</summary>
         private float Heft(int i, float[] p) => N[i].R / Mathf.Max(0.0005f, p[(int)Pm.Thickness]);
 
+        /// <summary>0.22.0: in the first step of a frame, how many it has; 0 in the others.</summary>
+        public int StepsHere;
+
         public void StepOnce()
         {
             const float dt = Step;
@@ -600,7 +605,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             Phase = 2; Lengths(); if (Pose != null) Pose(dt); t = Prof.Lap(2, t);
             Phase = 3; Loads(); t = Prof.Lap(3, t);
             Phase = 4; Flow(dt); t = Prof.Lap(4, t);
-            Phase = 5; for (int s = 0; s < Sub; s++) SubStep(dt / Sub); t = Prof.Lap(5, t);
+            Phase = 5; for (int s = 0; s < Sub; s++) { Skin.Fresh = s == 0 ? StepsHere * Sub : 0; SubStep(dt / Sub); } t = Prof.Lap(5, t);
             Phase = 6; Films.Step(dt); t = Prof.Lap(6, t);
             Phase = 7; Links(dt); if (PairsOn) Recoil(dt); t = Prof.Lap(7, t);
             Phase = 8; Ties(); t = Prof.Lap(8, t);
@@ -885,6 +890,17 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 float len = move.magnitude;
                 float r = Mathf.Max(0.0012f, 0.55f * N[i].R);
                 int bits = len > 0.014f ? Mathf.Min(8, Mathf.CeilToInt(len / 0.014f)) : 1;
+                if (Skin.AnyOutside(N[i].Em))
+                {
+                    Vector3 was = o;
+                    for (int s = 1; s <= bits; s++)
+                    {
+                        Vector3 next = o + move * ((float)s / bits);
+                        _hitOk[i * 8 + s - 1] = Skin.ClosestFrom(was, next, r, 0.018f, s == 1 ? Skin.Fresh : 0, ref N[i].Side, ref N[i].Of, out _hits[i * 8 + s - 1], N[i].Em);
+                        was = next;
+                    }
+                    continue;
+                }
                 for (int s = 1; s <= bits; s++)
                     _hitOk[i * 8 + s - 1] = Skin.Closest(o + move * ((float)s / bits), r, 0.018f, out _hits[i * 8 + s - 1], N[i].Em);
             }
@@ -928,6 +944,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             bool was = n.Age > 0f;
             n.St = Ns.Stuck;
             n.Surf = hit.Surf; n.At = hit.At; n.N = hit.Normal;
+            n.Side = (sbyte)(hit.Surf >= 0 ? 1 : 0); n.Of = (short)hit.Surf;
             n.Lift = Mathf.Min(0.004f, 0.35f * n.R);
             n.Nd = hit.Normal;
             n.P = hit.Point + Rise(ref n);
@@ -1216,6 +1233,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             n.Paint = N[ia].Paint && N[ib].Paint;
             n.Out = Mathf.Max(N[ia].Out, N[ib].Out);
             n.Webbed = true;
+            if (N[ia].Side == 1 && N[ib].Side == 1) { n.Side = 1; n.Of = N[ia].Of == N[ib].Of ? N[ia].Of : SkinSet.OfAll; }
+            else n.Side = System.Math.Max(N[ia].Side == 1 ? (sbyte)0 : N[ia].Side, N[ib].Side == 1 ? (sbyte)0 : N[ib].Side);
             n.Ignore = Mathf.Max(N[ia].Ignore, N[ib].Ignore);
             n.Draw = Mathf.Min(N[ia].Draw, N[ib].Draw);
             n.Fade = Mathf.Min(N[ia].Fade, N[ib].Fade);

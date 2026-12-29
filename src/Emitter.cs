@@ -55,6 +55,10 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         public readonly Trigger FadeBurst = new Trigger();
         /// <summary>0.14.0: a batch of bubbles.</summary>
         public readonly Trigger Foam = new Trigger();
+        /// <summary>0.23.0: goo is pumped into its flat, unseen shape.</summary>
+        public readonly Trigger Filling = new Trigger();
+        private Fill _fill;
+        public Fill Fill => _fill ?? (_fill = new Fill(this));
         /// <summary>0.10.0: a puddle's ripples die down at once.</summary>
         public readonly Trigger Calm = new Trigger();
         /// <summary>0 goo, 1 rain, 2 puddle (0.10.0).</summary>
@@ -72,6 +76,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         /// <summary>How its goo is drawn built-in.</summary>
         public GooLook Look = new GooLook();
         public bool ClearAtLoop;
+        /// <summary>The goo of its pile stays this much, m3 (what is poured on is taken from inside it); 0 = off.</summary>
+        public float Keep;
         /// <summary>Seconds a clear of its goo takes to fade it out.</summary>
         public float ClearFade;
         /// <summary>Most blobs of its own; the oldest make room for new ones.</summary>
@@ -82,10 +88,15 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         /// <summary>Of an item, only these meshes (paths); an item that is not here collides with all of it.</summary>
         public readonly Dictionary<int, HashSet<string>> Picked = new Dictionary<int, HashSet<string>>();
 
+        /// <summary>0.22.0: of these (by Studio key) only the outside: goo from inside flies out through the wall.</summary>
+        public readonly HashSet<int> Outside = new HashSet<int>();
+
         /// <summary>What lands where, from another source (or the scene's list).</summary>
-        public void TakeSurfaces(List<int> keys, Dictionary<int, HashSet<string>> picked)
+        public void TakeSurfaces(List<int> keys, Dictionary<int, HashSet<string>> picked, HashSet<int> outside)
         {
             if (keys == Surfaces) return;
+            Outside.Clear();
+            if (outside != null) Outside.UnionWith(outside);
             Surfaces.Clear(); Surfaces.AddRange(keys);
             Picked.Clear();
             foreach (var kv in picked) Picked[kv.Key] = new HashSet<string>(kv.Value);
@@ -123,6 +134,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             _shotT = -1f; _pulse = -1; _rope = -1; _carry = 0f; _clock = 0f;
             _units.Clear(); _order.Clear(); _unitAt = 0; _roots.Clear(); _jets.Clear();
             _foams.Clear(); _foamCarry = 0f;
+            Fill.Stop();
             for (int i = 0; i < _out.Length; i++) _out[i] = -1;
             // strings still on their way fly on loose, so none stops in the air
             foreach (var s in _shots) if (Alive(s.Tip) && S.N[s.Tip].St == Ns.Held && S.N[s.Tip].Holder == s.Slot) LetGo(s.Tip);
@@ -138,6 +150,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             if (Squirt.Fires(playing) && goo) StartSquirt();
             if (Burst.Fires(playing) && goo) StartBurst();
             if (FadeBurst.Fires(playing) && goo) StartBurst(true);
+            if (Filling.Fires(playing) && goo) Fill.Start();
             if (Between.Fires(playing) && goo) MakeBetween();
             if (Calm.Fires(playing) && IsPuddle) Calmed = true;
             FoamTrigger(playing);
@@ -193,7 +206,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
 
         /// <summary>The last blob of the rope coming out, -1 = nothing is flowing.</summary>
         /// <summary>Goo is leaving it now or this frame (a pour, a squirt, a burst or strings on their way).</summary>
-        public bool Busy => (this[Pm.Emitting] > 0.5f && !IsPuddle) || _shotT >= 0f || _unitAt < _units.Count || _jets.Count > 0 || _shots.Count > 0 || _roots.Count > 0 || Foaming;
+        public bool Busy => (this[Pm.Emitting] > 0.5f && !IsPuddle) || _shotT >= 0f || _unitAt < _units.Count || _jets.Count > 0 || _shots.Count > 0 || _roots.Count > 0 || Foaming || Fill.Busy;
 
         public int RopeEnd => Alive(_rope) && (_shotT >= 0f || this[Pm.Emitting] > 0.5f) ? _rope : -1;
 
@@ -218,6 +231,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 return;
             }
             FoamStep(dt, from, to);
+            Fill.Step(dt, from, to);
             if (_roots.Count > 0) Roots(dt);
             if (_unitAt < _units.Count) Bursting(dt);
             if (_jets.Count > 0) Juicing(dt);

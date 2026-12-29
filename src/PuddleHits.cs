@@ -18,7 +18,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         private const float TooFast = 10f;          // m/s: that was a jump, not a movement
 
         /// <summary>It moves and looks as deep water (else exactly as before 0.18.0).</summary>
-        public bool Deep => E[Pm.PudDepth] > 0f || E[Pm.PudSplash] > 0f;
+        public bool Deep => E[Pm.PudDepth] > 0f || E[Pm.PudSplash] > 0f || Sea;
         public float Depth => Mathf.Max(0f, E[Pm.PudDepth]);
 
         private struct Hit { public float X, Z, W, Vx, Vy, Vz; public bool Through; }
@@ -123,6 +123,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 _upTo.Add(total);
             }
             Cells();
+            if (Sea) SeaUnder(total > 0);
             _hitDt = dt;
             _parts = 0;
             if (total > 0) ParallelFor.Run(total, _look ?? (_look = Look), 2048);
@@ -154,7 +155,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 _in = new byte[n];
                 _nCells = _nWas = 0;
             }
-            int tx = Mathf.Max(1, Mathf.CeilToInt(2f * Hx / Tile)), tz = Mathf.Max(1, Mathf.CeilToInt(2f * Hz / Tile));
+            int tx = Mathf.Max(1, Mathf.CeilToInt(2f * Wx / Tile)), tz = Mathf.Max(1, Mathf.CeilToInt(2f * Wz / Tile));
             if (tx != _tx || tz != _tz)
             {
                 _tx = tx; _tz = tz; n = tx * tz;
@@ -171,6 +172,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             o.Clear();
             _hitFrom[at] = from;
             float per = 1f / _hitDt, far = TooFast * _hitDt, hx = Hx, hz = Hz;
+            bool sea = Sea;
             int k = 0;
             while (_upTo[k] <= from) k++;
             for (int i = from; i < to;)
@@ -188,6 +190,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                     {
                         Vector3* v = vs + j, p = ps + j;
                         float x = ax.x * v->x + ax.y * v->y + ax.z * v->z + tx, y = ay.x * v->x + ay.y * v->y + ay.z * v->z + ty, z = az.x * v->x + az.y * v->y + az.z * v->z + tz;
+                        // 0.25.0: over the sea as it stands there now, so a wave that comes up counts as going in
+                        if (sea) { float up; if (SeaNear(x, z, out up)) y -= up; else { p->x = x; p->y = 1e3f; p->z = z; continue; } }
                         float x0 = p->x, y0 = p->y, z0 = p->z;
                         p->x = x; p->y = y; p->z = z;
                         bool near = y < Band && y > -Band;
@@ -217,7 +221,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             {
                 Hit q = l[h];
                 Touching++;
-                float cx = (q.X + Hx) / _dx - 0.5f, cz = (q.Z + Hz) / _dz - 0.5f;
+                float cx = (q.X - Ox + Wx) / _dx - 0.5f, cz = (q.Z - Oz + Wz) / _dz - 0.5f;
                 int ix = Mathf.RoundToInt(cx), iz = Mathf.RoundToInt(cz);
                 for (int j = iz - rz; j <= iz + rz; j++)
                 {
@@ -245,7 +249,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         /// <summary>The water rises where bodies come in and sinks where they leave, the more the faster they go; hard hits splash.</summary>
         private void Push(GooSystem sys, float dt)
         {
-            float strength = E[Pm.RippleStrength], c = Celerity(), cap = Mathf.Max(0.004f, 0.6f * Mathf.Max(Depth, 0.02f));
+            float strength = E[Pm.RippleStrength], c = Celerity(), cap = Mathf.Max(0.004f, 0.6f * Mathf.Max(WaveDepth, 0.02f));
             float amount = E[Pm.PudSplash], v0 = Mathf.Max(0.05f, E[Pm.PudSplashV]), area = _dx * _dz * 1e4f;    // cm2
             int room = amount > 0f ? Mathf.Min(MostNew, MostAir - sys.Rain.Count(E.Index)) : 0;
             _nTiles = 0;
@@ -262,6 +266,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 if (thru > now) came = Mathf.Max(came, thru - _covWas[i]);
                 _cov[i] = now;
                 if (_quiet) continue;
+                if (Sea) Washed(sys, i, now, vx, vz, v0, area, amount, dt, ref room);
                 Raise(i, came, v, c, strength, cap);
                 if (came <= 0f || v <= v0 || amount <= 0f) continue;
                 // out of the water it pulls some along, but throws less than what goes in or across
@@ -305,8 +310,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         /// <summary>Drops from a cell that was hit: about 0.35 for each cm2 and m/s over Splash from speed.</summary>
         private void Splash(GooSystem sys, int cell, float vx, float vy, float vz, float v, float hard, ref int room)
         {
-            float x = (cell % Nx + 0.5f) * _dx - Hx, z = (cell / Nx + 0.5f) * _dz - Hz;
-            int tx = Mathf.Clamp((int)((x + Hx) / Tile), 0, _tx - 1), tz = Mathf.Clamp((int)((z + Hz) / Tile), 0, _tz - 1), t = tz * _tx + tx;
+            float x = (cell % Nx + 0.5f) * _dx - Wx + Ox, z = (cell / Nx + 0.5f) * _dz - Wz + Oz;
+            int tx = Mathf.Clamp((int)((x - Ox + Wx) / Tile), 0, _tx - 1), tz = Mathf.Clamp((int)((z - Oz + Wz) / Tile), 0, _tz - 1), t = tz * _tx + tx;
             if (_tileE[t] == 0f)
             {
                 if (_nTiles >= _tiles.Length) System.Array.Resize(ref _tiles, _nTiles * 2);
@@ -334,8 +339,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
 
         private float HeightAt(float x, float z)
         {
-            int i = Mathf.Clamp((int)((x + Hx) / _dx), 0, Nx - 1), j = Mathf.Clamp((int)((z + Hz) / _dz), 0, Nz - 1);
-            return Mathf.Max(0f, H[j * Nx + i] * E[Pm.RippleHeight]);
+            int i = Mathf.Clamp((int)((x - Ox + Wx) / _dx), 0, Nx - 1), j = Mathf.Clamp((int)((z - Oz + Wz) / _dz), 0, Nz - 1);
+            return Mathf.Max(0f, H[j * Nx + i] * E[Pm.RippleHeight]) + (Sea ? SeaQuick(x, z) : 0f);
         }
 
         private float _clock;
@@ -367,13 +372,13 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             if (Dice() < want - n) n++;
             if (n == 0 || sys.Rain.Count(E.Index) > MostAir) return;
             for (; n > 0; n--) Throw(sys, x + (Dice() - 0.5f) * 2f * r, z + (Dice() - 0.5f) * 2f * r, 0f, 0f, 0.6f * speed);
-            sys.Rain.Crown(C + Right * x + Fwd * z, Up, Mathf.Clamp(9f * r, 0.012f, 0.06f), E, E.Index);
+            sys.Rain.Crown(C + Right * x + Fwd * z + (Sea ? Up * SeaQuick(x, z) : Vector3.zero), Up, Mathf.Clamp(9f * r, 0.012f, 0.06f), E, E.Index);
         }
 
         // ------------------------------------------------------------------ waves
 
         /// <summary>How fast waves run: shallow water's square root of g * depth, times Wave speed against its default.</summary>
-        private float Celerity() => Depth > 0f ? Mathf.Sqrt(G * Depth) * E[Pm.WaveSpeed] / 0.35f : E[Pm.WaveSpeed];
+        private float Celerity() => Depth > 0f ? Mathf.Sqrt(G * WaveDepth) * E[Pm.WaveSpeed] / 0.35f : E[Pm.WaveSpeed];
 
         // the cells of a puddle's shallow rim, where waves run out instead of being thrown back, and how strongly
         private int[] _shore = new int[0];
@@ -384,12 +389,13 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         private void Shore()
         {
             _nShore = 0;
+            if (Patch) { PatchShore(); return; }
             if (!Round) return;
             if (Painted) { PaintedShore(); return; }
             for (int j = 0; j < Nz; j++)
                 for (int i = 0; i < Nx; i++)
                 {
-                    float x = (i + 0.5f) * _dx - Hx, z = (j + 0.5f) * _dz - Hz;
+                    float x = (i + 0.5f) * _dx - Wx + Ox, z = (j + 0.5f) * _dz - Wz + Oz;
                     if (!Inside(x, z) || Inside(x / ShoreFrom, z / ShoreFrom)) continue;
                     // how far out: halving, five times
                     float a = ShoreFrom, b = 1f;
@@ -408,7 +414,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             for (int j = 0; j < Nz; j++)
                 for (int i = 0; i < Nx; i++)
                 {
-                    float d = s.At((i + 0.5f) * _dx - Hx, (j + 0.5f) * _dz - Hz);
+                    float d = s.At((i + 0.5f) * _dx - Wx + Ox, (j + 0.5f) * _dz - Wz + Oz);
                     if (d <= 0f || d >= _shoreWide) continue;
                     if (_nShore >= _shore.Length) { System.Array.Resize(ref _shore, _nShore * 2 + 256); System.Array.Resize(ref _shoreBy, _shore.Length); }
                     float by = 1f - d / _shoreWide;
@@ -431,19 +437,19 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             c = Mathf.Min(c, most * d / h);
             _cx = c * h / _dx; _cx *= _cx; _cz = c * h / _dz; _cz *= _cz;
             // deep water carries a wave longer; 0.0125 m is what the old speed was right for
-            float fade = E[Pm.RippleFade] * Mathf.Clamp(Mathf.Sqrt(0.0125f / Mathf.Max(0.0125f, Depth)), 0.35f, 1f);
+            float fade = E[Pm.RippleFade] * Mathf.Clamp(Mathf.Sqrt(0.0125f / Mathf.Max(0.0125f, WaveDepth)), 0.35f, 1f);
             _drag = Mathf.Exp(-2f * fade * h);
             _calm = Mathf.Exp(-0.3f * fade * h);
-            _top = Mathf.Max(0.01f, 0.6f * Depth);
+            _top = Mathf.Max(0.01f, 0.6f * WaveDepth);
             _sharp = 0.3f * d;
             if (_rowMost.Length != Nz) _rowMost = new float[Nz];
             if (_hn.Length != H.Length) _hn = new float[H.Length];
-            float shore = 4.5f * c * h / (Painted ? _shoreWide : (1f - ShoreFrom) * Mathf.Min(Hx, Hz));
+            float shore = 4.5f * c * h / (Patch ? 0.5f * PatchRim : Painted ? _shoreWide : (1f - ShoreFrom) * Mathf.Min(Hx, Hz));
             for (int s = 0; s < subs; s++)
             {
                 ParallelFor.Run(Nz - 2, _deepRows ?? (_deepRows = DeepRows), 16);
                 for (int o = 0; o < _nOutside; o++) _hn[_outside[o]] = 0f;
-                if (!Round) Walls(_hn);
+                if (!Round && !Patch) Walls(_hn);
                 else for (int o = 0; o < _nShore; o++) { int i = _shore[o]; float f = 1f / (1f + shore * _shoreBy[o]); _hn[i] *= f; H[i] *= f; }
                 var t = Hp; Hp = H; H = _hn; _hn = t;
             }

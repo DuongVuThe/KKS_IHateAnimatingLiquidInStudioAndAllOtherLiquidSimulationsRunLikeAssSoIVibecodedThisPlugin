@@ -76,7 +76,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 var s = E.Shape;
                 if (!s.Fit(E[Pm.PudUneven], Mathf.RoundToInt(E[Pm.PudSeed]))) return false;
                 // the box moved or grew: the waves stay where they are
-                if (was && _shapeOf == s && _shapeVer != -1 && Nx > 0 && (s.Hx != Hx || s.Hz != Hz || s.Cx != _boxX || s.Cz != _boxZ)) Move(s);
+                if (was && !Patch && _shapeOf == s && _shapeVer != -1 && Nx > 0 && (s.Hx != Hx || s.Hz != Hz || s.Cx != _boxX || s.Cz != _boxZ)) Move(s);
                 Hx = s.Hx; Hz = s.Hz; _boxX = s.Cx; _boxZ = s.Cz;
                 C += Right * _boxX + Fwd * _boxZ;
                 Round = true;
@@ -88,8 +88,13 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             Round = E[Pm.PudRound] > 0.5f;
             }
             Corner = Round ? 0f : Mathf.Clamp01(E[Pm.PudCorner]) * Mathf.Min(Hx, Hz);
+            // 0.25.0: the ripples of a big sea lie in a patch round the bodies, else they are as wide as the water
+            bool patch = Sea && Mathf.Max(Hx, Hz) > 1.05f * PatchM;
+            Wx = patch ? Mathf.Min(Hx, PatchM) : Hx; Wz = patch ? Mathf.Min(Hz, PatchM) : Hz;
+            if (patch) PatchIn(); else Ox = Oz = 0f;
+            if (patch != Patch) { Patch = patch; Nx = 0; _shapeWas = new Vector4(-1, -1, -1, -1); _shapeVer = -1; }
             int nx, nz;
-            Cells(Hx, Hz, out nx, out nz);
+            Cells(Wx, Wz, out nx, out nz);
             if (nx != Nx || nz != Nz)
             {
                 Nx = nx; Nz = nz;
@@ -98,7 +103,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 _hadOcc = false;
                 _awake = true; _sent = false;
             }
-            _dx = 2f * Hx / Nx; _dz = 2f * Hz / Nz;
+            _dx = 2f * Wx / Nx; _dz = 2f * Wz / Nz;
             if (Painted) PaintedOutline(); else { _shapeVer = -1; Outline(); }
             return true;
         }
@@ -250,8 +255,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             _nOutside = 0;
             for (int j = 0; j < Nz; j++)
             {
-                float z = (j + 0.5f) * _dz - Hz;
-                for (int i = 0; i < Nx; i++) if (!Inside((i + 0.5f) * _dx - Hx, z)) _outside[_nOutside++] = j * Nx + i;
+                float z = (j + 0.5f) * _dz - Wz + Oz;
+                for (int i = 0; i < Nx; i++) if (!Inside((i + 0.5f) * _dx - Wx + Ox, z)) _outside[_nOutside++] = j * Nx + i;
             }
             Shore();
             _sent = false;
@@ -309,7 +314,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         /// <summary>A push down (or up, below 0) of `amount` m of water at a point, spread over about `radius` m.</summary>
         public void Stir(float x, float z, float amount, float radius)
         {
-            float cx = (x + Hx) / _dx - 0.5f, cz = (z + Hz) / _dz - 0.5f;
+            float cx = (x - Ox + Wx) / _dx - 0.5f, cz = (z - Oz + Wz) / _dz - 0.5f;
             int rx = Mathf.Clamp(Mathf.CeilToInt(radius / _dx), 1, 6), rz = Mathf.Clamp(Mathf.CeilToInt(radius / _dz), 1, 6);
             int ix = Mathf.RoundToInt(cx), iz = Mathf.RoundToInt(cz);
             float sum = 0f;
@@ -518,9 +523,14 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             return new Vector4(Mathf.Cos(ang[n]), Mathf.Sin(ang[n]), k, w * clock + ph[n] - at);
         }
 
+        private PuddleMirror _mirror;
+        public PuddleMirror Mirror => _mirror;
+
         /// <summary>Its mesh, its material and this frame's heights.</summary>
-        public void Show(Shader shader, Shader late, float clock, float loop)
+        public void Show(GooRenderer draw, float clock, float loop)
         {
+            bool sea = Sea && draw.SeaShader != null;
+            Shader shader = sea ? draw.SeaShader : draw.PuddleShader, late = sea ? draw.SeaLate : draw.PuddleLate;
             if (shader == null) return;
             // 0.20.0: drawn elsewhere than at 3000 it looks at the screen as it is then, not as the puddles at 3000 saw it
             int queue = Mathf.Clamp(Mathf.RoundToInt(E[Pm.PudQueue]), 2001, 5000);
@@ -539,11 +549,14 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 r.motionVectorGenerationMode = MotionVectorGenerationMode.ForceNoMotion;
                 _mat = new Material(shader) { hideFlags = HideFlags.HideAndDontSave, name = "StringGooPuddle" };
                 r.sharedMaterial = _mat;
+                _mirror = _go.AddComponent<PuddleMirror>();
+                _mirror.Mat = _mat;
             }
             if (!_go.activeSelf) _go.SetActive(true);
             if (_mat.shader != shader) _mat.shader = shader;
             if (_queue != queue) { _queue = queue; _mat.renderQueue = queue == 3000 ? -1 : queue; }
-            if (_meshNx != Nx || _meshNz != Nz) Grid();
+            int gnx = sea ? SeaCells : Nx, gnz = sea ? SeaCells : Nz;
+            if (_meshNx != gnx || _meshNz != gnz) Grid(gnx, gnz);
             _go.transform.position = C;
             _go.transform.rotation = Quaternion.LookRotation(Fwd, Up);
             _go.transform.localScale = new Vector3(Hx, 1f, Hz);
@@ -571,7 +584,19 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             _mat.SetVector(IdleId, new Vector4(E[Pm.IdleWaves] * 0.002f, 0f, 0f, 0f));
             _mat.SetVector(DeepId, new Vector4(Depth, E[Pm.PudFoam], E[Pm.PudBottom] > 0.5f ? 1f : 0f, Deep ? 0.03f * Mathf.Clamp01(Depth / 0.1f) : 0f));
             _mat.SetFloat(TimeId, clock);
+            // 0.21.0: the scene mirrored in it
+            _mirror.At = C; _mirror.Up = Up;
+            float mirror = E[Pm.PudMirror] > 0.5f ? Mathf.Clamp01(E[Pm.PudMirrorA]) : 0f;
+            if (E[Pm.PudMirror] > 0.5f) _mirror.Strength = mirror; else if (_mirror.Strength != 0f) _mirror.Off();
             if (Depth != _boxFor) { _boxFor = Depth; _mesh.bounds = new Bounds(Vector3.zero, new Vector3(2f, 0.1f + 6f * Depth, 2f)); }
+            if (sea)
+            {
+                _mat.SetVector(DeepId, new Vector4(Mathf.Max(0.02f, Depth), E[Pm.PudFoam], E[Pm.PudBottom] > 0.5f ? 1f : 0f, 0f));
+                SeaShow(draw.SeaFoam, draw.SeaLace);
+                // crests lean out over the edge
+                _boxFor = -1f;
+                _mesh.bounds = new Bounds(Vector3.zero, new Vector3(2f + 6f * _sigma / Hx, 2f * SeaMost + 6f * Depth, 2f + 6f * _sigma / Hz));
+            }
             _mat.SetVector(W0, Idle(0, clock, loop));
             _mat.SetVector(W1, Idle(1, clock, loop));
             _mat.SetVector(W2, Idle(2, clock, loop));
@@ -582,7 +607,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         private static readonly List<int> _gt = new List<int>();
 
         /// <summary>A grid over -1..1 (scaled to its size by the transform), its corners on the cells' middles.</summary>
-        private void Grid()
+        private void Grid(int Nx, int Nz)
         {
             _meshNx = Nx; _meshNz = Nz;
             int vx = Nx + 1, vz = Nz + 1;
@@ -623,6 +648,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             if (_mat != null) Object.Destroy(_mat);
             if (_tex != null) Object.Destroy(_tex);
             if (_mask != null) Object.Destroy(_mask);
+            SeaGone();
             _go = null; _mesh = null; _mat = null; _tex = null; _mask = null;
         }
     }
@@ -657,7 +683,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 if (!p.Place() || p.E.Surfaces.Count == 0) continue;
                 // 0.18.0: with depth a flat box round the water and 20 cm over and under it, not one as high as it is wide.
                 // Without, the old one: with fewer meshes posed the waves came out a little different (1 %, tub1)
-                Vector3 r = p.Deep ? Side(p.Right) * p.Hx + Side(p.Fwd) * p.Hz + Side(p.Up) * 0.15f + Vector3.one * 0.05f : Vector3.one * (Mathf.Max(p.Hx, p.Hz) + 0.05f);
+                Vector3 r = p.Deep ? Side(p.Right) * p.Hx + Side(p.Fwd) * p.Hz + Side(p.Up) * (p.Sea ? Mathf.Max(0.15f, p.SeaMost) : 0.15f) + Vector3.one * 0.05f : Vector3.one * (Mathf.Max(p.Hx, p.Hz) + 0.05f);
                 min = Vector3.Min(min, p.C - r);
                 max = Vector3.Max(max, p.C + r);
                 any = true;
@@ -687,7 +713,17 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                     if (em < 0 || em >= emitters.Count || emitters[em].IsPuddle || emitters[em][Pm.FallIn] < 0.5f) continue;
                     float x, z, y;
                     p.Local(n.P, out x, out z, out y);
-                    if (y > 0.002f) continue;
+                    // 0.25.0: the sea stands higher or lower than its plane there
+                    float sea = 0f, past = 0.002f;
+                    if (p.Sea)
+                    {
+                        if (y > p.SeaMost || !p.Inside(x, z)) continue;
+                        sea = p.SeaHeight(x, z);
+                        if (y > sea + 0.002f || !p.SeaWet(x, z)) continue;
+                        // it may have come up over it, too
+                        y -= sea; past = 0.2f;
+                    }
+                    else if (y > 0.002f) continue;
                     Vector3 v;
                     if (n.St == Ns.Free)
                     {
@@ -695,7 +731,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                         // up to 6 cm under it, which fast goo and rain went past)
                         float x0, z0, y0;
                         p.Local(n.P - n.V * step, out x0, out z0, out y0);
-                        if (y0 < -0.002f) continue;
+                        y0 -= sea;
+                        if (y0 < -past) continue;
                         float f = y0 - y > 1e-6f ? Mathf.Clamp01(y0 / (y0 - y)) : 1f;
                         x = x0 + (x - x0) * f; z = z0 + (z - z0) * f;
                         v = n.V;
@@ -720,7 +757,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
 
         /// <summary>Once a frame: bodies, waves and what is drawn. `dt`: how far the goo's time went (0: still).
         /// `jumped`: Timeline started, looped or was moved: where bodies were before is no movement.</summary>
-        public void Frame(GooSystem sys, float dt, Shader shader, Shader late, bool jumped)
+        public void Frame(GooSystem sys, float dt, GooRenderer draw, bool jumped)
         {
             bool playing = TimelineClock.IsPlaying;
             _sw.Reset(); _sw.Start();
@@ -730,6 +767,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 if (!p.Place()) { p.Hide(); continue; }
                 p.LastStir = 0f;
                 if (p.E.Calmed) { p.E.Calmed = false; p.Calm(); }
+                if (p.Sea) p.SeaFrame(sys, dt, playing);
                 if (p.Deep)
                 {
                     if (jumped) p.Forget();
@@ -738,10 +776,21 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 }
                 else if (p.E.Surfaces.Count > 0) p.Bodies(sys.Strands.Skin, p.E.Index, dt > 0f);
                 p.Run(dt);
-                p.Show(shader, late, p.E.Clock, loop);
+                p.Show(draw, p.E.Clock, loop);
             }
             MsLast = (float)_sw.Elapsed.TotalMilliseconds;
         }
+
+        /// <summary>0.25.0: a queue after every sea (-1: there is none).</summary>
+        public int SeaQueue()
+        {
+            int q = -1;
+            foreach (var p in List) if (p.Sea) q = Mathf.Max(q, Mathf.Clamp(Mathf.RoundToInt(p.E[Pm.PudQueue]), 2001, 4999) + 1);
+            return q;
+        }
+
+        /// <summary>A camera is about to draw: each puddle shows what is mirrored in it for that camera, or nothing.</summary>
+        public void Before(Camera cam) { for (int i = 0; i < List.Count; i++) if (List[i].Mirror != null) List[i].Mirror.Before(cam); }
 
         public void Dispose()
         {

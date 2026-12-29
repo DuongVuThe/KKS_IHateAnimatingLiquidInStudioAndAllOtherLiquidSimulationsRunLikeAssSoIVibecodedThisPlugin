@@ -2,6 +2,7 @@
 #ifndef STRINGGOO_COMMON
 #define STRINGGOO_COMMON
 #include "UnityCG.cginc"
+#include "GooDepth.cginc"
 
 // One camera-facing splat. The plugin fills the buffer; must match GooRenderer.Splat (16 floats).
 struct Splat
@@ -31,6 +32,7 @@ struct v2f
     nointerpolation float4 a : TEXCOORD2;   // radius, white, weight, hole
     nointerpolation float4 col : TEXCOORD4;
     float2 b : TEXCOORD3;                   // eye depth: of the centre, or along the surface it lies on; 1 = film
+    float cut : SV_ClipDistance0;
 };
 
 static const float2 CORNER[6] = { float2(-1,-1), float2(1,-1), float2(1,1), float2(-1,-1), float2(1,1), float2(-1,1) };
@@ -78,6 +80,7 @@ v2f GooVert(uint id, float wantLayer)
     }
     view.xy += off;
     o.pos = mul(UNITY_MATRIX_P, float4(view, 1));
+    o.cut = GooCut(o.pos);
     o.uv = c;
     o.screen = ComputeScreenPos(o.pos);
     // what was made wider lets more light through instead
@@ -94,7 +97,7 @@ float GooVisible(v2f i)
 {
     if (_GooXray > 0.5)
         return 1;
-    float scene = LinearEyeDepth(SAMPLE_DEPTH_TEXTURE_PROJ(_CameraDepthTexture, UNITY_PROJ_COORD(i.screen)));
+    float scene = GooEye(SAMPLE_DEPTH_TEXTURE_PROJ(_CameraDepthTexture, UNITY_PROJ_COORD(i.screen)), i.screen.xy / i.screen.w);
     float tol = _GooBias + 0.8 * i.a.x;
     return saturate((scene + tol - i.b.x) / max(1e-5, 0.5 * tol));
 }

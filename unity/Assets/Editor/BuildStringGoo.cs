@@ -48,6 +48,28 @@ public static class BuildStringGoo
         if (AssetDatabase.LoadAssetAtPath<Texture2D>(path) == null) throw new System.Exception("texture " + n + " did not import");
     }
 
+    /// <summary>0.25.0: the sea's foam: numbers, not colours, in two channels; it repeats.</summary>
+    public static void Lace(string n)
+    {
+        var path = Dir + n;
+        AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+        var ti = AssetImporter.GetAtPath(path) as TextureImporter;
+        if (ti == null) throw new System.Exception("texture " + n + " missing");
+        ti.textureType = TextureImporterType.Default;
+        ti.sRGBTexture = false;
+        ti.mipmapEnabled = true;
+        ti.wrapMode = TextureWrapMode.Repeat;
+        ti.filterMode = FilterMode.Trilinear;
+        ti.anisoLevel = 8;
+        var ps = ti.GetPlatformTextureSettings("Standalone");
+        ps.overridden = true; ps.maxTextureSize = 1024; ps.format = TextureImporterFormat.BC5;
+        ti.SetPlatformTextureSettings(ps);
+        ti.SaveAndReimport();
+        var tex = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+        if (tex == null) throw new System.Exception("texture " + n + " did not import");
+        Debug.Log("STRINGGOO LOOK lace " + tex.format + " " + tex.width);
+    }
+
     public static void Bundle()
     {
         AssetDatabase.Refresh();
@@ -60,13 +82,18 @@ public static class BuildStringGoo
         Load("GooRainSplash");
         Load("GooWetPatch");
         Load("GooBubble");
+        Load("GooFill");
+        Load("GooSea");
+        Load("GooSeaLate");
+        Load("GooSeaFoam");
+        Lace("SeaFoam.png");
         Atlas("RainAtlas.png");
         string o = Arg("-out") ?? "Build";
         Directory.CreateDirectory(o);
         var b = new AssetBundleBuild
         {
             assetBundleName = "stringgoo.unity3d",
-            assetNames = new[] { Dir + "GooField.shader", Dir + "GooComposite.shader", Dir + "GooPlace.shader", Dir + "GooPuddle.shader", Dir + "GooPuddleLate.shader", Dir + "GooRainTrail.shader", Dir + "GooRainSplash.shader", Dir + "GooWetPatch.shader", Dir + "GooBubble.shader", Dir + "RainAtlas.png" },
+            assetNames = new[] { Dir + "GooField.shader", Dir + "GooComposite.shader", Dir + "GooPlace.shader", Dir + "GooPuddle.shader", Dir + "GooPuddleLate.shader", Dir + "GooRainTrail.shader", Dir + "GooRainSplash.shader", Dir + "GooWetPatch.shader", Dir + "GooBubble.shader", Dir + "GooFill.shader", Dir + "GooSea.shader", Dir + "GooSeaLate.shader", Dir + "GooSeaFoam.shader", Dir + "RainAtlas.png", Dir + "SeaFoam.png" },
         };
         PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.StandaloneWindows64, false);
         PlayerSettings.SetGraphicsAPIs(BuildTarget.StandaloneWindows64, new[] { GraphicsDeviceType.Direct3D11 });

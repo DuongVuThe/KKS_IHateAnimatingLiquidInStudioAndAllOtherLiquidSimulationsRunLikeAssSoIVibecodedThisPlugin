@@ -12,6 +12,7 @@ Shader "StringGoo/Puddle"
     {
         _PudTex ("Heights", 2D) = "black" {}
         _PudMask ("Painted shape", 2D) = "black" {}
+        _PudMirror ("Mirrored scene", 2D) = "black" {}
     }
     SubShader
     {
@@ -31,6 +32,7 @@ Shader "StringGoo/Puddle"
             #pragma vertex vert
             #pragma fragment frag
             #include "UnityCG.cginc"
+            #include "GooDepth.cginc"
 
             #define PUDDLE_GRAB _PudGrab
             #include "GooPuddle.cginc"

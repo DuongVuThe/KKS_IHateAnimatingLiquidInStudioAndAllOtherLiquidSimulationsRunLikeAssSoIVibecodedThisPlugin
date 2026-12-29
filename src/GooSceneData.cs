@@ -68,6 +68,15 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             // 0.13.0: the movements fade bursts are keyed from (a line each: the source's id, then the setup)
             var strokes = sys.Emitters.Where(e => e.Strokes.IsSet).Select(e => e.Id.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\t" + e.Strokes.Write()).ToArray();
             if (strokes.Length > 0) data.data["strokes"] = string.Join("\n", strokes);
+            // 0.22.0: what goo only lands on from outside: a line each, the source's id (-1: the scene's own list), then the
+            // Studio keys; and the piles that keep their size: the source's id, then m3
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            var outside = sys.Emitters.Where(e => e.Outside.Count > 0).Select(e => Keys(e.Id, e.Outside)).ToList();
+            if (sys.Outside.Count > 0) outside.Add(Keys(-1, sys.Outside));
+            if (outside.Count > 0) data.data["outside"] = string.Join("\n", outside.ToArray());
+            var piles = sys.Emitters.Where(e => e.Keep > 0f).Select(e => e.Id.ToString(inv) + "\t" + e.Keep.ToString("R", inv)).ToArray();
+            if (piles.Length > 0) data.data["piles"] = string.Join("\n", piles);
+            data.data["pileblend"] = sys.Rec.PileBlend;
             // 0.20.0: the shapes of painted puddles: the source's id, then the brush's touches
             var shapes = sys.Emitters.Where(e => e.Shape.HasWater).ToList();
             if (shapes.Count > 0)
@@ -94,6 +103,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                     data.data["recording"] = ms.ToArray();
                     data.data["recver"] = GooState.FrameVersion;
                     data.data["recems"] = string.Join(",", sys.Rec.Ids.Select(x => x.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToArray());
+                    data.data["recblend"] = sys.Rec.Blends;
                     // which mesh each number in the frames means
                     data.data["recrest"] = sys.Rec.WriteEras();
                     data.data["recmeshes"] = string.Join("\n", sys.Strands.Skin.Meshes.Select(m => (m.Rend != null ? m.OwnerKey : -1) + "|" + m.Path).ToArray());
@@ -159,6 +169,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                         if (!d.ContainsKey(Pm.PudDepth.ToString()) && d.TryGetValue(Pm.Kind.ToString(), out kind) && kind > 1.5f) e.P[(int)Pm.PudDepth] = e.P[(int)Pm.PudFoam] = e.P[(int)Pm.PudSplash] = 0f;
                         // 0.13.0: a fade burst was ordinary goo before
                         if (!d.ContainsKey(Pm.FbKeep.ToString())) e.P[(int)Pm.FbKeep] = 0f;
+                        // 0.24.0: a fill was a flat slice before
+                        if (!d.ContainsKey(Pm.FsDepth.ToString())) e.P[(int)Pm.FsDepth] = 0f;
                         foreach (var p in Params.All) { float v; if (d.TryGetValue(p.Key, out v)) e.P[(int)p.Id] = v; }
                         a.CopyTo(e.Src); b.CopyTo(e.Second);
                         e.Shader.Key = sk; e.Shader.MaterialName = mat;
@@ -190,7 +202,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                             ReadList(r, map, keys, picked);
                             if (e == null) continue;
                             ApplySource(e, d);
-                            e.TakeSurfaces(keys, picked);
+                            e.TakeSurfaces(keys, picked, null);
                         }
                     }
                     else
@@ -200,7 +212,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                         {
                             if (e == null) continue;
                             ApplySource(e, ScenewideAsSource(nums));
-                            e.TakeSurfaces(fileKeys, filePicked);
+                            e.TakeSurfaces(fileKeys, filePicked, null);
                         }
                     }
                 }
@@ -220,6 +232,27 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                     var s = StrokeSetup.Read(line.Substring(tab + 1), map);
                     if (e != null && s != null) e.Strokes = s;
                 }
+            object ou;
+            if (data.data.TryGetValue("outside", out ou) && ou is string)
+                foreach (var line in ((string)ou).Split('\n'))
+                {
+                    var f = line.Split('\t');
+                    int id, k;
+                    if (!int.TryParse(f[0], out id) || (id < 0 && import)) continue;
+                    var e = id >= 0 && ids.ContainsKey(id) ? sys.ById(ids[id]) : null;
+                    if (id >= 0 && e == null) continue;
+                    for (int i = 1; i < f.Length; i++) if (int.TryParse(f[i], out k) && map(k) >= 0) sys.OutsideOf(e).Add(map(k));
+                }
+            object pl;
+            if (data.data.TryGetValue("piles", out pl) && pl is string)
+                foreach (var line in ((string)pl).Split('\n'))
+                {
+                    int tab = line.IndexOf('\t'), id; float v;
+                    if (tab < 0 || !int.TryParse(line.Substring(0, tab), out id) || !ids.ContainsKey(id)) continue;
+                    var e = sys.ById(ids[id]);
+                    if (e != null && float.TryParse(line.Substring(tab + 1), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v)) e.Keep = Mathf.Max(0f, v);
+                }
+            if (!import && data.data.TryGetValue("pileblend", out pl)) sys.Rec.PileBlend = System.Convert.ToSingle(pl);
             object pu;
             if (data.data.TryGetValue("puddles", out pu) && pu is byte[])
                 try
@@ -245,7 +278,16 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             data.data.TryGetValue("recems", out rece);
             object recr;
             data.data.TryGetValue("recrest", out recr);
+            object recb;
+            data.data.TryGetValue("recblend", out recb);
+            sys.Rec.Blends = recb as string;
             StartCoroutine(Later(goo as byte[], rec as byte[], recr as byte[], recm as string, rece as string, recver, map, ids, ++_load));
+        }
+
+        private static string Keys(int id, HashSet<int> keys)
+        {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            return id.ToString(inv) + "\t" + string.Join("\t", keys.Select(k => k.ToString(inv)).ToArray());
         }
 
         private static int _load;       // loads so far: one that is overtaken by the next gives up

@@ -27,6 +27,7 @@ Shader "StringGoo/Bubble"
             #pragma vertex vert
             #pragma fragment frag
             #include "UnityCG.cginc"
+            #include "GooDepth.cginc"
 
             #define POPTIME 0.13
 
@@ -59,6 +60,7 @@ Shader "StringGoo/Bubble"
             struct v2f
             {
                 float4 pos : SV_POSITION;
+                float cut : SV_ClipDistance0;
                 float2 p : TEXCOORD0;                     // in radii
                 float4 screen : TEXCOORD1;
                 nointerpolation float4 a : TEXCOORD2;     // eye depth of the middle, radius, a pixel in radii, how far it has popped 0..1
@@ -96,6 +98,7 @@ Shader "StringGoo/Bubble"
                 o.p = corner * ext;
                 view.xy += corner * ext * shown;
                 o.pos = mul(UNITY_MATRIX_P, float4(view, 1));
+                o.cut = GooCut(o.pos);
                 o.screen = ComputeScreenPos(o.pos);
                 o.a = float4(depth, shown, px / shown, v.normal.y < 0 ? -1 : popped);
                 o.b = float4(v.uv2.y, v.uv3.x, v.uv3.y, v.uv4.x);
@@ -239,7 +242,7 @@ Shader "StringGoo/Bubble"
                 float there = 1;
                 if (_GooXray < 0.5)
                 {
-                    float scene = LinearEyeDepth(SAMPLE_DEPTH_TEXTURE_PROJ(_CameraDepthTexture, UNITY_PROJ_COORD(i.screen)));
+                    float scene = GooEye(SAMPLE_DEPTH_TEXTURE_PROJ(_CameraDepthTexture, UNITY_PROJ_COORD(i.screen)), i.screen.xy / i.screen.w);
                     there = saturate((scene - (i.a.x - i.a.y * bulge)) / (0.22 * i.a.y) + 0.35);
                 }
 

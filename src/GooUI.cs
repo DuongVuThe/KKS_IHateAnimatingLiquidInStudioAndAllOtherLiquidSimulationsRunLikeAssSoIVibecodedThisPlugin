@@ -23,6 +23,30 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         public static Texture2D Corner;
         public const int CornerSize = 28;
 
+        private static GUIStyle _chip;
+
+        /// <summary>1.0.0: the window minimized: a small button in the window's own colours.</summary>
+        public static void Chip(Rect r, bool over)
+        {
+            if (_chip == null)
+            {
+                _chip = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, padding = new RectOffset(0, 0, 0, 0), margin = new RectOffset(0, 0, 0, 0), wordWrap = false, clipping = TextClipping.Overflow };
+                _chip.normal.textColor = Gold;
+            }
+            var was = GUI.color;
+            GUI.color = over ? Gold : new Color(0.62f, 0.55f, 0.42f);
+            GUI.DrawTexture(r, _white);
+#if KKS
+            GUI.color = over ? new Color(0.24f, 0.24f, 0.26f) : new Color(0.13f, 0.13f, 0.14f);
+#else
+            // the step to screen colours is on here, so these are the same greys before it
+            GUI.color = over ? new Color(0.047f, 0.047f, 0.055f) : new Color(0.0152f, 0.0152f, 0.0176f);
+#endif
+            GUI.DrawTexture(new Rect(r.x + 1f, r.y + 1f, r.width - 2f, r.height - 2f), _white);
+            GUI.color = was;
+            _chip.Draw(r, "Goo", false, false, false, false);
+        }
+
         public static void Styles()
         {
             if (Win != null) return;

@@ -25,10 +25,12 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         /// <summary>Kept from String Goo: scenes, Timeline keys and the config file are saved under it.</summary>
         public const string Guid = "studio.string.goo";
         public const string Name = "IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIVibecodedThisPlugin";
-        public const string Version = "0.20.3";
+        public const string Version = "1.0.0";
 
         internal static ManualLogSource Log;
         internal static ConfigEntry<KeyboardShortcut> WindowHotkey;
+        internal static ConfigEntry<KeyboardShortcut> KeyClear, KeyClearAll, KeyDraw, KeyNext, KeyPrevious;
+        internal static ConfigEntry<bool> InMirrors;
         internal static ConfigEntry<string> ClosedFolds;
         internal static ConfigEntry<bool> PairStill;
         internal static ConfigEntry<float> PairBend, PairSwing;
@@ -37,6 +39,12 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         {
             Log = Logger;
             WindowHotkey = Config.Bind("General", "WindowHotkey", new KeyboardShortcut(KeyCode.G, KeyCode.LeftControl, KeyCode.LeftAlt), "Opens the plugin window.");
+            InMirrors = Config.Bind("General", "GooInMirrors", true, "Goo is seen in mirrors and in water that mirrors. Each mirror in view then takes a little longer to draw.");
+            KeyClear = Config.Bind("Shortcuts", "Clear this", KeyboardShortcut.Empty, "Takes away the goo of the source that is open in the window, as its button does. Works with the window closed too.");
+            KeyClearAll = Config.Bind("Shortcuts", "Clear all", KeyboardShortcut.Empty, "Takes away all goo, as its button does. Works with the window closed too.");
+            KeyDraw = Config.Bind("Shortcuts", "Start or stop drawing", KeyboardShortcut.Empty, "Turns the brush on or off. Opens the window if it is closed, because the brush needs it.");
+            KeyNext = Config.Bind("Shortcuts", "Next goo", KeyboardShortcut.Empty, "Opens the goo source after this one.");
+            KeyPrevious = Config.Bind("Shortcuts", "Previous goo", KeyboardShortcut.Empty, "Opens the goo source before this one.");
             ClosedFolds = Config.Bind("General", "ClosedFolds", "", "Which sections of the window are folded (kept by the window).");
             PairStill = Config.Bind("New two-point strings", "NoPhysics", false, "New two-point strings keep their shape (as last chosen in the window).");
             PairBend = Config.Bind("New two-point strings", "BendsDown", 0.1f, "How far they hang, times the way between their ends (as last chosen in the window).");

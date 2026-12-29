@@ -490,6 +490,69 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             return l > 1e-9f ? c / l : Vector3.up;
         }
 
+        // ---- 0.22.0: which side a point is on. Where the closest point is on an edge or a corner, the triangle that was
+        // found may face away though its neighbour does not: of all that meet there, the one the point is most squarely
+        // in front of (or behind) tells
+
+        private int[] _spot, _meetAt, _meet;       // point -> its place (points at the same place share one); triangles at each place
+        private readonly object _meetLock = new object();
+
+        private void FindMeets()
+        {
+            lock (_meetLock)
+            {
+                if (_meetAt != null) return;
+                var at = new Dictionary<Vector3, int>();
+                var spot = new int[V.Length];
+                for (int i = 0; i < V.Length; i++)
+                {
+                    int k;
+                    var p = new Vector3(Mathf.Round(V[i].x * 5e4f), Mathf.Round(V[i].y * 5e4f), Mathf.Round(V[i].z * 5e4f));
+                    if (!at.TryGetValue(p, out k)) at[p] = k = at.Count;
+                    spot[i] = k;
+                }
+                var from = new int[at.Count + 1];
+                for (int i = 0; i < T.Length; i++) from[spot[T[i]] + 1]++;
+                for (int i = 0; i < at.Count; i++) from[i + 1] += from[i];
+                var next = (int[])from.Clone();
+                var meet = new int[T.Length];
+                for (int i = 0; i < T.Length; i++) meet[next[spot[T[i]]]++] = i - i % 3;
+                _spot = spot; _meet = meet;
+                Thread.MemoryBarrier();
+                _meetAt = from;
+            }
+        }
+
+        /// <summary>As Normal, but nothing for a triangle with next to no area: those (at the poles of balls) face anywhere.</summary>
+        public Vector3 Way(int t)
+        {
+            Vector3 a = V[T[t]], c = Vector3.Cross((V[T[t + 1]] - a) * 1000f, (V[T[t + 2]] - a) * 1000f);
+            float l = c.magnitude;
+            return l > 1e-3f ? c / l : Vector3.zero;
+        }
+
+        /// <summary>The triangle that tells which side p is on, when `t` is the closest one, at `at`.</summary>
+        public int Telling(Vector3 p, int t, Vector3 at, Vector3 bary, float dist)
+        {
+            Vector3 way = p - at;
+            float most = Mathf.Abs(Vector3.Dot(way, Way(t)));
+            if (dist < 1e-6f || most > 0.95f * dist) return t;
+            if (_meetAt == null) FindMeets();
+            int one = -1, two = -1;
+            for (int c = 0; c < 3; c++)
+                if (bary[c] > 1e-4f) { int k = _spot[T[t + c]]; if (one < 0) one = k; else if (k != one) two = k; }
+            if (one < 0) return t;
+            int best = t;
+            for (int k = _meetAt[one]; k < _meetAt[one + 1]; k++)
+            {
+                int u = _meet[k];
+                if (u == t || (two >= 0 && _spot[T[u]] != two && _spot[T[u + 1]] != two && _spot[T[u + 2]] != two)) continue;
+                float d = Mathf.Abs(Vector3.Dot(way, Way(u)));
+                if (d > most) { most = d; best = u; }
+            }
+            return best;
+        }
+
         /// <summary>The nearest triangle a ray goes through. By several threads (0.20.1): of two as near, the first one, as ever.</summary>
         public float Ray(Vector3 o, Vector3 d, out int tri, out Vector3 bary)
         {
@@ -567,6 +630,114 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         public bool Bare;                  // 0.11.0: a character's body or face (wet patches shine more than they darken)
         /// <summary>Which sources' goo lands on it (by emitter index); null = every one.</summary>
         public bool[] For;
+        /// <summary>0.22.0: which sources' goo it only catches on its outside; from inside it flies out. OutAll: goo without a source.</summary>
+        public bool[] OutFor;
+        public bool OutAll, AnyOut;
+
+        public bool OutOnly(int em) => AnyOut && (em >= 0 && OutFor != null && em < OutFor.Length ? OutFor[em] : OutAll);
+
+        // where it was when the goo last took a step: goo it moves over did not come from inside it
+        private Vector3 _wasPos;
+        private Quaternion _wasRot = Quaternion.identity, _wasInv = Quaternion.identity;
+        private Vector3[] _wasV;
+        private ColliderShape _wasOf;
+        /// <summary>How far anything of it can have moved since then.</summary>
+        public float Shift;
+
+        public void Remember(int no)
+        {
+            _wasNo = no; _wasOf = _shape; _wasPos = Pos; _wasRot = Rot; _wasInv = Inv;
+            if (_smr == null || _shape == null) return;
+            if (_wasV == null || _wasV.Length != _shape.V.Length) _wasV = new Vector3[_shape.V.Length];
+            Array.Copy(_shape.V, _wasV, _wasV.Length);
+        }
+
+        // it was near the goo in its last step too, with the same shape
+        private bool _was;
+        private int _wasNo = -1;
+
+        public void Moved(int no)
+        {
+            Shift = 0f;
+            _was = _wasNo == no && _wasOf != null && _wasOf == _shape;
+            if (!_was) return;
+            Vector3 lo = _shape.Min, hi = _shape.Max;
+            float far = Mathf.Max(lo.magnitude, hi.magnitude) + (hi - lo).magnitude;
+            Shift = (Pos - _wasPos).magnitude + Mathf.Min(2f, Quaternion.Angle(Rot, _wasRot) * 0.01745f) * far;
+            if (_smr != null) Shift += 0.02f;
+        }
+
+        public Vector3 WasLocal(Vector3 p) => _wasInv * (p - _wasPos);
+
+        /// <summary>
+        /// Does something that goes `move` in this step get away from the place `at` of the triangle, in all the steps
+        /// until the item is moved again? The item goes its whole way of the frame at once, before the first of them.
+        /// </summary>
+        private bool GetsAway(Vector3 move, int looks, int tri, Vector3 at, Vector3 bary, Vector3 n)
+        {
+            Vector3 old = at;
+            if (_smr != null) { int[] c = _shape.T; old = _wasV[c[tri]] * bary.x + _wasV[c[tri + 1]] * bary.y + _wasV[c[tri + 2]] * bary.z; }
+            Vector3 wall = ToWorld(at) - (_wasPos + _wasRot * old);
+            return Vector3.Dot(Inv * (move * looks - wall), n) > 0f;
+        }
+
+        /// <summary>
+        /// How far in front (above 0) or behind this surface a point is, NaN = not within `look` of it. `fresh`: when the
+        /// goo took its last step; then `q` is the point in the item's space of then (of a skinned one: `was`).
+        /// </summary>
+        private float Side(Vector3 q, Vector3 was, float look, bool fresh)
+        {
+            Vector3 at, bary; float d;
+            int t = _shape.Closest(q, look, out at, out bary, out d);
+            if (t < 0) return float.NaN;
+            int u = _shape.Telling(q, t, at, bary, d);
+            if (fresh && _smr != null && _was)
+            {
+                int[] c = _shape.T;
+                Vector3 a = _wasV[c[u]], n = Vector3.Cross((_wasV[c[u + 1]] - a) * 1000f, (_wasV[c[u + 2]] - a) * 1000f);
+                return Vector3.Dot(was - a, n.normalized);
+            }
+            return Vector3.Dot(q - at, _shape.Normal(u)) < 0f ? -d : d;
+        }
+
+        /// <summary>
+        /// Outside only: does something of radius `r` going from `from` to `to` meet its outer side? What comes from
+        /// inside goes through. `side`: what is known of it, 0 = nothing, 1 = it is outside (it stays there, however far a
+        /// moving wall or a string pushed it in), 2 = it comes from inside
+        /// and is not clear of the wall yet. `fresh`: 0, or in the first step since the item was moved, how many steps it stays there. Any thread.
+        /// </summary>
+        public bool Meet(Vector3 from, Vector3 to, float r, float deep, int fresh, ref sbyte side, out int tri, out Vector3 at, out Vector3 bary, out Vector3 normal, out float dist, out float along)
+        {
+            tri = -1; at = bary = normal = Vector3.zero; dist = 0f; along = 1f;
+            var s = _shape;
+            bool first = fresh > 0 && _was;
+            Vector3 was = first ? WasLocal(from) : ToLocal(from);
+            Vector3 q0 = first && _smr == null ? was : ToLocal(from), way = ToLocal(to) - q0, prev = q0;
+            int bits = Mathf.Clamp(Mathf.CeilToInt(way.magnitude / 0.014f - 0.01f), 1, 16);
+            float look = Mathf.Max(r, deep);
+            for (int k = 1; k <= bits; k++, prev = q0 + way * ((float)(k - 1) / bits))
+            {
+                Vector3 q = k == bits ? q0 + way : q0 + way * ((float)k / bits);
+                float d;
+                int t = s.Closest(q, look, out at, out bary, out d);
+                if (t < 0) { if (side == 2) side = 0; continue; }
+                Vector3 n = s.Way(s.Telling(q, t, at, bary, d));
+                bool behind = Vector3.Dot(q - at, n) < 0f;
+                if (behind ? d > deep : d > r) { if (!behind) side = 1; continue; }
+                bool now = first && k == 1;
+                float f = Side(prev, was, (q - prev).magnitude + d + 0.001f + (now ? Shift : 0f), now);
+                if (side != 1 && (float.IsNaN(f) ? side == 2 : f < 0f)) { side = 2; continue; }
+                // just out through the wall: it lands only when it comes back
+                if (side == 2 && !behind && Vector3.Dot(q - prev, n) > -0.0002f) continue;
+                if (first && GetsAway(to - from, fresh, t, at, bary, n)) { side = 2; continue; }
+                side = 1;
+                normal = n.sqrMagnitude > 0.5f ? n : s.Normal(t);
+                tri = t; dist = behind ? -d : d; along = (float)k / bits;
+                return true;
+            }
+            return false;
+        }
+
         /// <summary>The whole character is hidden; what lies on it is hidden with it.</summary>
         public bool OwnerHidden => Cha != null && !Cha.visibleAll;
         /// <summary>Does what lies on it stay on it? Not when it was taken off, or is another mesh now.</summary>
@@ -1287,6 +1458,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         public void Frame(Vector3 min, Vector3 max, bool any, bool wait, bool goo = true)
         {
             _n = 0;
+            _anyOut = false;
             SwappedNow.Clear();
             TrisLast = 0;
             Questions = 0;
@@ -1312,8 +1484,88 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 if (_n >= _ready.Length) { Array.Resize(ref _ready, _n * 2); Array.Resize(ref _readyAt, _n * 2); }
                 _ready[_n] = s; _readyAt[_n++] = i;
                 TrisLast += s.Triangles;
+                if (s.AnyOut) { s.Moved(_steps); _anyOut = true; }
             }
             Used = _n;
+        }
+
+        // 0.22.0: outside only
+        private bool _anyOut;
+        private int _steps;
+        /// <summary>In the first look at the surfaces since they were moved: how many looks there are till they are moved again; else 0.</summary>
+        public int Fresh;
+
+        /// <summary>After a frame's steps: where the surfaces were in them.</summary>
+        public void Remember()
+        {
+            _steps++;
+            if (!_anyOut) return;
+            for (int i = 0; i < _n; i++) if (_ready[i].AnyOut) _ready[i].Remember(_steps);
+        }
+
+        /// <summary>Is there anything near that this goo only lands on from outside?</summary>
+        public bool AnyOutside(int em)
+        {
+            if (_anyOut) for (int i = 0; i < _n; i++) if (_ready[i].OutOnly(em) && Uses(_ready[i], em)) return true;
+            return false;
+        }
+
+        public const short OfAll = -2;
+
+        /// <summary>
+        /// What free goo that goes from `from` to `to` meets there, as Closest, but goo from inside something that is
+        /// outside only goes through it. `side`: see SkinMesh.Meet, `of`: of which mesh when it is 1 (OfAll: of every one); the goo keeps both
+        /// from step to step. Any thread.
+        /// </summary>
+        public bool ClosestFrom(Vector3 from, Vector3 to, float reach, float deep, int fresh, ref sbyte side, ref short of, out GooHit hit, int em)
+        {
+            hit = new GooHit { Surf = -1, Plane = -1, Dist = float.MaxValue };
+            float look = Mathf.Max(reach, deep), best = look;
+            bool found = false;
+            sbyte after = 0;
+            short known = -1;
+            Questions++;
+            for (int i = 0; i < _n; i++)
+            {
+                var s = _ready[i];
+                if (em >= 0 && !Uses(s, em)) continue;
+                bool out1 = s.OutOnly(em);
+                float pad = out1 && fresh > 0 ? look + s.Shift : look;
+                if (to.x < s.BMin.x - pad || to.y < s.BMin.y - pad || to.z < s.BMin.z - pad || to.x > s.BMax.x + pad || to.y > s.BMax.y + pad || to.z > s.BMax.z + pad) continue;
+                Vector3 at, bary, n;
+                float d;
+                int t;
+                if (out1)
+                {
+                    float along;
+                    sbyte mine = side == 1 && of != _readyAt[i] && of != OfAll ? (sbyte)0 : side;
+                    bool met = s.Meet(from, to, reach, deep, fresh, ref mine, out t, out at, out bary, out n, out d, out along);
+                    if (mine == 2 || after == 0 || (mine == 1 && after == 1 && of == _readyAt[i])) { after = mine; known = (short)_readyAt[i]; }
+                    if (!met) continue;
+                }
+                else
+                {
+                    Vector3 q = s.ToLocal(to);
+                    t = s.Shape.Closest(q, look, out at, out bary, out d);
+                    if (t < 0) continue;
+                    n = s.Shape.Normal(t);
+                    if (Vector3.Dot(q - at, n) < 0f) d = -d;
+                    if (d < 0f ? -d > deep : d > reach) continue;
+                }
+                if (Mathf.Abs(d) >= best) continue;
+                best = Mathf.Abs(d);
+                found = true;
+                hit.Surf = _readyAt[i];
+                hit.At = s.MakeAnchor(t, bary, at);
+                hit.Point = s.ToWorld(at);
+                if (out1 && !s.Skinned) hit.At.N = n;
+                hit.Dist = d;
+                hit.Normal = s.Rot * n;
+            }
+            of = side == 1 && after == 1 && of == OfAll ? OfAll : known;
+            side = after;
+            if (found && CatchesOutside(hit.Surf, em)) { side = 1; of = (short)hit.Surf; }
+            return OnPlanes(to, reach, em, ref hit, found);
         }
 
         // skinned meshes whose points are moved together, on worker threads
@@ -1407,7 +1659,10 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         /// <summary>As before 0.5.0 (for other code built against it): what any goo lands on.</summary>
         public bool Closest(Vector3 p, float reach, float deep, out GooHit hit) => Closest(p, reach, deep, out hit, -1);
 
-        public bool Closest(Vector3 p, float reach, float deep, out GooHit hit, int em)
+        public bool Closest(Vector3 p, float reach, float deep, out GooHit hit, int em) => Nearest(p, reach, deep, out hit, em, false);
+
+        /// <summary>`within`: also from well inside something that is outside only (what lies on it already).</summary>
+        public bool Nearest(Vector3 p, float reach, float deep, out GooHit hit, int em, bool within)
         {
             hit = new GooHit { Surf = -1, Plane = -1, Dist = float.MaxValue };
             float look = Mathf.Max(reach, deep), best = look;
@@ -1422,6 +1677,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 float d;
                 int t = s.Shape.Closest(q, best, out at, out bary, out d);
                 if (t < 0) continue;
+                // outside only: nothing is put on it from inside
+                if (_anyOut && !within && d > 0.004f && s.OutOnly(em) && Vector3.Dot(q - at, s.Shape.Normal(s.Shape.Telling(q, t, at, bary, d))) < 0f) continue;
                 best = d;
                 found = true;
                 hit.Surf = _readyAt[i];
@@ -1432,6 +1689,13 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 hit.Normal = s.Rot * n;
             }
             if (found && (hit.Dist < 0f ? -hit.Dist > deep : hit.Dist > reach)) found = false;
+            return OnPlanes(p, reach, em, ref hit, found);
+        }
+
+        private bool CatchesOutside(int surf, int em) => surf >= 0 && Meshes[surf].OutOnly(em);
+
+        private bool OnPlanes(Vector3 p, float reach, int em, ref GooHit hit, bool found)
+        {
             for (int i = 0; i < Planes.Count; i++)
             {
                 var pl = Planes[i];
@@ -1486,6 +1750,22 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             {
                 var s = _ready[i];
                 if (em >= 0 && !Uses(s, em)) continue;
+                if (_anyOut && s.OutOnly(em))
+                {
+                    float pad = look + (Fresh > 0 ? s.Shift : 0f);
+                    if (hi.x < s.BMin.x - pad || hi.y < s.BMin.y - pad || hi.z < s.BMin.z - pad || lo.x > s.BMax.x + pad || lo.y > s.BMax.y + pad || lo.z > s.BMax.z + pad) continue;
+                    sbyte side = 2;
+                    int tr; Vector3 pp, ba, nn; float dd, along;
+                    if (!s.Meet(a, b, r, deep, Fresh, ref side, out tr, out pp, out ba, out nn, out dd, out along) || along >= at) continue;
+                    at = along;
+                    hit.Surf = _readyAt[i]; hit.Plane = -1;
+                    hit.At = s.MakeAnchor(tr, ba, pp);
+                    hit.Point = s.ToWorld(pp);
+                    hit.Dist = dd;
+                    hit.Normal = s.Rot * nn;
+                    if (!s.Skinned) hit.At.N = nn;
+                    continue;
+                }
                 if (hi.x < s.BMin.x - look || hi.y < s.BMin.y - look || hi.z < s.BMin.z - look || lo.x > s.BMax.x + look || lo.y > s.BMax.y + look || lo.z > s.BMax.z + look) continue;
                 for (int k = 1; k <= bits; k++)
                 {

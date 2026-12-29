@@ -71,6 +71,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             n += Of("g_squirt", "Squirt", true, e => e.Squirt.Value, (e, v) => e.Squirt.Value = v, true);
             n += Of("g_burst", "Burst", true, e => e.Burst.Value, (e, v) => e.Burst.Value = v, true);
             n += Of("g_fburst", "Fade burst", true, e => e.FadeBurst.Value, (e, v) => e.FadeBurst.Value = v, true);
+            n += Of("g_fill", "Fill", true, e => e.Filling.Value, (e, v) => e.Filling.Value = v, true);
             n += Of("g_foam", "Make bubbles", true, e => e.Foam.Value, (e, v) => e.Foam.Value = v, true);
             n += Of("g_calm", "Calm puddle", true, e => e.Calm.Value, (e, v) => e.Calm.Value = v, true);
             n += Of("g_between", "Strings between", true, e => e.Between.Value, (e, v) => e.Between.Value = v, true);

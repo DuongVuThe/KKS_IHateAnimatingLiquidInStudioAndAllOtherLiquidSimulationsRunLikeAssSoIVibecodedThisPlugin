@@ -142,7 +142,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
 
         // ------------------------------------------------------------------ a step
 
-        private struct Pud { public Puddle P; public Vector3 C, Up, Right, Fwd; public float Hx, Hz; public bool Round; }
+        private struct Pud { public Puddle P; public Vector3 C, Up, Right, Fwd; public float Hx, Hz; public bool Round, Sea; public float Most; }
 
         private Pud[] _pud = new Pud[4];
         private int _npud;
@@ -167,7 +167,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             {
                 if (!p.Place()) continue;
                 if (_npud >= _pud.Length) System.Array.Resize(ref _pud, _npud * 2);
-                _pud[_npud++] = new Pud { P = p, C = p.C, Up = p.Up, Right = p.Right, Fwd = p.Fwd, Hx = p.Hx, Hz = p.Hz, Round = p.Round };
+                _pud[_npud++] = new Pud { P = p, C = p.C, Up = p.Up, Right = p.Right, Fwd = p.Fwd, Hx = p.Hx, Hz = p.Hz, Round = p.Round, Sea = p.Sea, Most = p.Sea ? p.SeaMost : 0f };
             }
             GooGrid(sys);
             if (_hk.Length < DCount)
@@ -221,7 +221,18 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                     {
                         ref Pud u = ref _pud[k];
                         float ya = Vector3.Dot(d.O - u.C, u.Up), yb = Vector3.Dot(d.P - u.C, u.Up);
-                        if (ya < -0.002f || yb > 0f) continue;
+                        if (u.Sea)
+                        {
+                            // 0.25.0: the sea as it stands where the drop is now; it may have come up over it, too
+                            if (yb > u.Most) continue;
+                            Vector3 w = d.P - u.C;
+                            float wx = Vector3.Dot(w, u.Right), wz = Vector3.Dot(w, u.Fwd);
+                            if (!u.P.Inside(wx, wz) || !u.P.SeaWet(wx, wz)) continue;
+                            float up = u.P.SeaHeight(wx, wz);
+                            ya -= up; yb -= up;
+                            if (yb > 0f || ya < -0.2f) continue;
+                        }
+                        else if (ya < -0.002f || yb > 0f) continue;
                         float t = ya <= 0f ? 0f : ya / (ya - yb);
                         if (t >= best) continue;
                         Vector3 q = d.O + (d.P - d.O) * t - u.C;

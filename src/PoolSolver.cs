@@ -120,6 +120,14 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         /// <summary>A piece was put back with this order: new ones lie on top of it.</summary>
         public void Seen(int order) { if (order > _order) _order = order; }
 
+        /// <summary>The goo in the pieces of one emitter, without what was painted.</summary>
+        public float VolumeOf(int em)
+        {
+            float v = 0f;
+            for (int i = 0; i < Count; i++) if (A[i].Alive && A[i].Em == em && !A[i].Paint) v += A[i].Vol;
+            return v;
+        }
+
         public float TotalVolume()
         {
             float v = 0f;
@@ -526,6 +534,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             }
             Build();
             _dt = dt;
+            Drain(dt);
             // each piece adds up its neighbours and keeps the sum itself: on worker threads
             ParallelFor.Run(Count, _dense ?? (_dense = Dense), 32);
             Rest(dt);
@@ -533,6 +542,46 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
 
         private float _dt;
         private System.Action<int, int> _dense;
+
+        /// <summary>By emitter: how much goo its pieces may be together, m3; 0 = no limit.</summary>
+        public readonly float[] Keep = new float[128];
+        private readonly float[] _sum = new float[128], _share = new float[128];
+
+        /// <summary>
+        /// Piles that keep their size: what is over it is taken from pieces that have settled, most from those covered by
+        /// others, so nothing seen goes away and the rim stays as it is.
+        /// </summary>
+        private void Drain(float dt)
+        {
+            bool any = false;
+            for (int e = 0; e < 128; e++) { _sum[e] = _share[e] = 0f; any |= Keep[e] > 0f; }
+            if (!any) return;
+            for (int i = 0; i < Count; i++)
+            {
+                int e = A[i].Em;
+                if (!A[i].Alive || e < 0 || Keep[e] <= 0f || A[i].Paint) continue;
+                _sum[e] += A[i].Vol;
+                _share[e] += A[i].Vol * Covered(i);
+            }
+            for (int i = 0; i < Count; i++)
+            {
+                int e = A[i].Em;
+                if (!A[i].Alive || e < 0 || Keep[e] <= 0f || A[i].Paint) continue;
+                float over = _sum[e] - Keep[e];
+                if (over <= 0f || _share[e] <= 1e-12f) continue;
+                float part = Mathf.Min(0.1f, over * Mathf.Min(1f, dt / 0.35f) / _share[e] * Covered(i));
+                A[i].Vol *= 1f - part;
+                A[i].R = Radius(A[i].Vol);
+                if (A[i].Vol < 0.03e-6f && A[i].Age > 1f && A[i].Out <= 0f) A[i].Out = 3f;
+            }
+        }
+
+        /// <summary>How much of a piece may go: 0 = it has just landed, about 1 = old and deep under others.</summary>
+        private float Covered(int i)
+        {
+            float over = Mathf.Clamp01((A[i].Height - A[i].Below) / Mathf.Max(0.004f, 0.6f * A[i].Height));
+            return Mathf.Clamp01((A[i].Age - 0.4f) / 1.5f) * (0.02f + over * over);
+        }
 
         /// <summary>Height and the way downhill of pieces from..to, from the pieces around them.</summary>
         private void Dense(int from, int to)
@@ -638,7 +687,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                     a.Fade -= a.Out * dt;
                     if (a.Fade <= 0f) { Kill(i); continue; }
                 }
-                if (!a.Paint && a.Life > 0f && a.Age > a.Life)
+                if (!a.Paint && a.Life > 0f && a.Age > a.Life && !(a.Em >= 0 && Keep[a.Em] > 0f))
                 {
                     a.Fade -= dt * 0.5f;
                     if (a.Fade <= 0f) { Kill(i); continue; }

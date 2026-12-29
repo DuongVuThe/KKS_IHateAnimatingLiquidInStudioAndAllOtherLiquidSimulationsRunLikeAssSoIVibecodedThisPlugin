@@ -53,6 +53,19 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         PudDepth, PudBottom, PudFoam, PudSplash, PudSplashV, PudSplashSize,
         // a puddle's shape painted by hand (0.20.0)
         PudPaint, PudQueue,
+        // the scene mirrored in a puddle (0.21.0)
+        PudMirror, PudMirrorA,
+        // goo pumped into a flat, unseen shape (0.23.0)
+        FlAmount, FlSpeed, FlTime, FlPulses, FlJet, FlFirst, FlCling, FlThick, FlGravity, FlDetail,
+        FsLength, FsW0, FsW1, FsW2, FsW3, FsW4, FsRound, FsBend, FsHang, FsOpen, FsStretch, FsWobble, FsSlosh, FsFace, FsOver,
+        FlGravTurn, FlGravOwn,
+        // half a balloon instead of a slice, and folds in the goo (0.24.0)
+        FsDepth, FlAim, FlLayer, FlFolds, FlTones,
+        FlSurge, FlRag, FlSplash, FlThreads,
+        // a puddle as an ocean (0.25.0)
+        SeaHigh, SeaLong, SeaDir, SeaMix, SeaSharp, SeaSmall, SeaSpeed, SeaWhite, SeaTrail, SeaLace, SeaBody, SeaClear, SeaShore, SeaBreak, SeaWash, SeaDry, SeaSlope,
+        // the whole of a fill, bigger or smaller (1.0.0)
+        FsSize,
         Count
     }
 
@@ -295,7 +308,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             D(Pm.PudCorner, pd, "Rounded corners", 0, 0, 1, "How round the rectangle's corners are: 0 sharp, 1 as round as its shorter side allows");
             D(Pm.PudUneven, pd, "Uneven edge", 0.35f, 0, 1, "How uneven the puddle's edge is; 0 = exactly the oval, or what you painted");
             D(Pm.PudSeed, pd, "Outline", 0, 0, 99, "Which uneven outline: each whole number is another");
-            D(Pm.PudReflect, pd, "Reflection", 1, 0, 2, "How much it mirrors the sky where it is seen from the side");
+            D(Pm.PudReflect, pd, "Sky reflection", 1, 0, 2, "How much of the sky's light it takes on where it is seen from the side. For a real reflection turn on Mirror the scene");
             D(Pm.PudSpec, pd, "Highlights", 1, 0, 3, "How bright the light's highlight on the water is");
 
             // 0.18.0
@@ -306,9 +319,91 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             D(Pm.PudSplashV, wv, "Splash from speed", 0.4f, 0.05f, 5, "A body must hit the water this fast, m/s, before it splashes. Faster hits throw more, higher");
             D(Pm.PudSplashSize, wv, "Splash drop size", 1.6f, 0.3f, 6, "Radius of a splashed drop, mm; some are smaller, a few bigger");
             D(Pm.PudPaint, pd, "Painted shape", 0, 0, 1, "On: its shape is what you paint with the brush, instead of an oval or a rectangle", true);
+            D(Pm.PudMirror, pd, "Mirror the scene", 0, 0, 1, "On: characters, items, goo and the map are reflected in the water. The scene is drawn once more for each puddle that does this, so it costs speed", true);
+            D(Pm.PudMirrorA, pd, "Mirror strength", 0.5f, 0, 1, "How strong the reflection is (its alpha), with Mirror the scene on: 0 = not seen, 1 = the water is a full mirror");
             D(Pm.PudQueue, pd, "Draw order", 3000, 2501, 5000, "When the water is drawn among see-through things. If an item hides water that lies on it, put this higher: Studio's basic shapes are drawn at 4907, so 4908 puts water over them");
 
+            // 0.23.0
+            const string fl = "Fill", fs = "Fill shape";
+            D(Pm.FlAmount, fl, "Amount", 70, 1, 100, "How much one press of FILL pumps in, % of the shape as it is then. Pressing again adds more");
+            D(Pm.FlSpeed, fl, "Strength", 1.8f, 0.2f, 12, "How fast the jet comes in, m/s. Fast goo hits the far end, runs on along the wall and fills up from there");
+            D(Pm.FlTime, fl, "Duration", 1.1f, 0.05f, 6, "Seconds one press takes");
+            D(Pm.FlPulses, fl, "Pulses", 1, 1, 12, "In how many spurts it comes");
+            D(Pm.FlJet, fl, "Jet thickness", 3, 0.5f, 20, "How thick the jet is at least, mm. It gets thicker when a lot has to come in fast");
+            D(Pm.FlFirst, fl, "Walls first", 0.5f, 0, 1, "How strongly goo is drawn along the wall to where it is still dry. 0 = only its own speed spreads it, 1 = the whole wall is coated before it fills up");
+            D(Pm.FlCling, fl, "Cling", 0.5f, 0, 1, "How well it holds on to the wall: how thick a coat stays there, and how slowly that runs down");
+            D(Pm.FlThick, fl, "Thickness", 0.8f, 0, 1, "0 = runs like water, 0.5 = like cream, 0.8 = like honey or melted cheese, 1 = a lump that hardly flows");
+            D(Pm.FlGravity, fl, "Gravity", 0.5f, -1, 2, "How strongly goo in the shape is pulled down; 1 = as real, 0 = it floats, below 0 = it rises. Goo outside has its own gravity (Strings page)");
+            D(Pm.FlGravTurn, fl, "Gravity direction", 0, -180, 180, "Degrees the pull is turned to the side, as you see it: 0 = down, 90 = to the right, -90 = to the left, 180 = up");
+            D(Pm.FlGravOwn, fl, "Gravity turns with the shape", 0, 0, 1, "On: the pull belongs to the shape. Gravity direction 0 = towards its far end, 180 = towards its opening, whichever way it lies. Off: down is down", true);
+            D(Pm.FlAim, fl, "Aim to the back", 0.35f, 0, 1, "With Depth: 0 = the jet flies to the far end, 1 = straight on to the back wall");
+            D(Pm.FlLayer, fl, "Layer", 0.6f, 0.1f, 1.5f, "With Depth: how thick goo lies on the back wall before it spreads and slides down");
+            D(Pm.FlFolds, fl, "Folds", 1f, 0, 2, "With Depth: streaks and creases that run along with the goo. 0 = smooth");
+            D(Pm.FlTones, fl, "Flat tones", 1f, 0, 1, "With Depth: 0 = soft shading, 1 = a few clear tones side by side, as in a drawing");
+            D(Pm.FlSurge, fl, "Surges", 1f, 0, 1, "With Depth: one press comes in several strong pushes, each fast and thick at first, then weaker until the next. 0 = the same force all the time");
+            D(Pm.FlRag, fl, "Ragged", 1f, 0, 1.5f, "With Depth: how uneven the stream is: lumps and thin parts, cords beside each other, loose drops. 0 = smooth and even");
+            D(Pm.FlSplash, fl, "Splash", 1f, 0, 2, "With Depth: how hard the stream bursts apart where it lands, and how many drops fly off. 0 = it spreads out softly");
+            D(Pm.FlThreads, fl, "Threads", 1f, 0, 2, "With Depth: thin threads across the bare hollow and drips that hang from the goo. 0 = none");
+            D(Pm.FlDetail, fl, "Detail", 1000, 300, 3000, "Blobs that would fill the whole shape: more = finer, slower. Counts from the next time it is empty");
+            D(Pm.FsSize, fs, "Size", 1f, 0.1f, 5, "All of it bigger or smaller, the goo in it too, as if an item is scaled. 1 = as the sliders below say");
+            D(Pm.FsLength, fs, "Length", 9.94f, 1, 40, "From the opening to the far end, cm");
+            D(Pm.FsW0, fs, "Width: opening", 1.5f, 0.2f, 10, "cm");
+            D(Pm.FsW1, fs, "Width: near the opening", 8.47f, 0.5f, 40, "cm");
+            D(Pm.FsW2, fs, "Width: middle", 9.97f, 0.5f, 40, "cm");
+            D(Pm.FsW3, fs, "Width: near the end", 9.24f, 0.5f, 40, "cm");
+            D(Pm.FsW4, fs, "Width: end", 5.41f, 0.5f, 40, "cm");
+            D(Pm.FsDepth, fs, "Depth", 1, 0, 1, "0 = a flat slice. Above 0 = half of the shape, open to you: goo runs over its curved back wall and the jet flies in front of it. 1 = half round. Counts from the next time it is empty");
+            D(Pm.FsRound, fs, "Roundness", 2, 0, 2, "0 = a flat bottom as a bottle has, 1 = a round bottom, 2 = round all over, as a ball");
+            D(Pm.FsBend, fs, "Bend", 0, -180, 180, "Degrees it is bent to the side from the opening to the end");
+            D(Pm.FsHang, fs, "Sides hang down", 0, 0, 1.5f, "How far the sides hang back past the opening: goo gathers there");
+            D(Pm.FsOpen, fs, "Opening", 0, 0, 1, "0 = closed: all of it stays inside. Open: too much goo, a squeeze or tipping it over lets it run out, as this source's ordinary goo");
+            D(Pm.FsStretch, fs, "Stretch", 0, 0, 2, "0 = hard as glass. Above 0 the wall gives way where goo hits it, and all of it swells once it is full");
+            D(Pm.FsWobble, fs, "Wobble", 0.5f, 0, 1, "How long a wall that was hit swings (with Stretch)");
+            D(Pm.FsSlosh, fs, "Slosh", 1, 0, 3, "How much the goo is thrown about when the source moves or turns; 0 = not at all");
+            D(Pm.FsFace, fs, "Turn to the camera", 1, 0, 1, "On: the flat side turns round the source's aim to face the camera. Off: it lies in the item's own plane", true);
+            D(Pm.FsOver, fs, "Draw over everything", 1, 0, 1, "On: bodies and items in front of it do not hide it. Off: they do", true);
+
+            // 0.25.0
+            const string se = "Ocean", racing = " Better not keyed: while it changes, the waves race";
+            D(Pm.SeaHigh, se, "Sea waves", 0, 0, 3, "How high the waves are from trough to crest, m. 0 = no ocean, a puddle as before");
+            D(Pm.SeaLong, se, "Wave length", 4, 0.3f, 30, "From crest to crest, m. Longer waves run faster. For natural waves some 15 to 40 times Sea waves." + racing);
+            D(Pm.SeaDir, se, "Direction", 0, -180, 180, "Where the waves roll to, degrees: 0 = towards the item's front, where the beach is, 90 = to its right." + racing);
+            D(Pm.SeaMix, se, "Mixed directions", 0.35f, 0, 1, "0 = long, neat rows; 1 = waves from all sides, a confused sea");
+            D(Pm.SeaSharp, se, "Sharp crests", 0.5f, 0, 1, "0 = round, soft swell; 1 = pointed crests between wide troughs");
+            D(Pm.SeaSmall, se, "Small waves", 1, 0, 3, "Fine ripples of the wind on the big waves. 0 = as smooth as oil");
+            D(Pm.SeaSpeed, se, "Sea speed", 1, 0, 3, "1 = as fast as real water." + racing);
+            D(Pm.SeaWhite, se, "Whitecaps", 0.2f, 0, 1, "How many crests turn white: 0 = none, 1 = nearly all");
+            D(Pm.SeaTrail, se, "Foam trails", 3, 0.1f, 12, "Seconds foam stays on the water behind a crest while it thins out into lace");
+            D(Pm.SeaLace, se, "Foam size", 0.3f, 0.05f, 3, "How big the holes in the foam are, m");
+            D(Pm.SeaBody, se, "Foam on bodies", 0.6f, 0, 2, "White water round the bodies and items on its Surfaces page where waves run past them");
+            D(Pm.SeaClear, se, "Water clarity", 3, 0.5f, 30, "How many metres one sees into the water. With Sea waves on this takes the place of See-through. What shows the bottom: the scene's own with See the real bottom on, or the floor it lies on, as if it were Depth deep");
+            D(Pm.SeaShore, se, "Shore", 0, 0, 40, "0 = open sea. Above 0: a beach on the item's front side, and this is how wide the shallows before it are, m. Waves turn towards it, rise and break there");
+            D(Pm.SeaBreak, se, "Breakers", 0.7f, 0, 1.5f, "With Shore: how much waves rise and lean forward before they break, and how white they turn");
+            D(Pm.SeaWash, se, "Wash", 1.5f, 0, 10, "With Shore: how far water runs up the beach before it drains back, m. That much of the item's front side is beach");
+            D(Pm.SeaDry, se, "Wet sand", 10, 0, 30, "With Shore: seconds until the sand the water leaves behind is dry again. It fades where it lies. 0 = no wet sand");
+            D(Pm.SeaSlope, se, "Beach slope", 0, 0, 30, "With Shore: how steep the beach is, degrees, so that the wash lies on it. 0 = a flat floor");
+
             // counts: whole ones, and no more than a frame can bear
+            Limit(0, 30, Pm.SeaHigh);
+            Limit(0.1f, 500, Pm.SeaLong);
+            Limit(-3600, 3600, Pm.SeaDir);
+            Limit(0, 20, Pm.SeaSmall, Pm.SeaSpeed);
+            Limit(0.05f, 60, Pm.SeaTrail);
+            Limit(0.01f, 50, Pm.SeaLace);
+            Limit(0, 10, Pm.SeaBody);
+            Limit(0.02f, 500, Pm.SeaClear);
+            Limit(0, 3, Pm.SeaBreak);
+            Limit(0, 300, Pm.SeaDry);
+            Limit(0, 60, Pm.SeaSlope);
+            Limit(1, 50, Pm.FlPulses);
+            Limit(60, FillSim.Most, Pm.FlDetail);
+            Limit(0.02f, 60, Pm.FlTime);
+            Limit(0.1f, 500, Pm.FlAmount);
+            Limit(0.05f, 30, Pm.FlSpeed);
+            Limit(0, 4, Pm.FsStretch);
+            Limit(0.01f, 100, Pm.FsSize);
+            Limit(0, 2, Pm.FsRound);
+            Limit(-300, 300, Pm.FsBend);
             Limit(1, 500, Pm.Pulses);
             Limit(1, 60, Pm.BurstFingers);
             Limit(1, 200, Pm.Strands);

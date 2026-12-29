@@ -1,6 +1,7 @@
 // Open source under the GNU GPL, version 3, with extra permissions: see LICENSE and LICENSE-EXTRA.md
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using Studio;
 using UnityEngine;
 
@@ -35,6 +36,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         public readonly List<int> ExtraObjects = new List<int>();       // Studio items goo lands on
         /// <summary>Of an item, only these meshes (paths); an item that is not here collides with all of it.</summary>
         public readonly Dictionary<int, HashSet<string>> Picked = new Dictionary<int, HashSet<string>>();
+        public readonly HashSet<int> Outside = new HashSet<int>();      // 0.22.0: see Emitter.Outside
         public float SimSpeed = 1f;
         public bool FollowScale = true;            // Timescale also speeds up goo
         public bool Lod = true;                     // less detail while working; never in pictures, exports or recordings
@@ -101,12 +103,13 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             Draw.Load();
         }
 
-        private void OnEnable() { Camera.onPreRender += OnPre; Camera.onPreCull += OnCull; BubbleBridge.Solved += OnBubble; }
+        private void OnEnable() { Camera.onPreRender += OnPre; Camera.onPreCull += OnCull; Camera.onPostRender += OnPost; BubbleBridge.Solved += OnBubble; }
 
         private void OnDisable()
         {
             Camera.onPreRender -= OnPre;
             Camera.onPreCull -= OnCull;
+            Camera.onPostRender -= OnPost;
             BubbleBridge.Solved -= OnBubble;
             Draw.Dispose();
             BubbleDraw.Dispose();
@@ -174,7 +177,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             int at = Emitters.IndexOf(e);
             if (at < 0) return;
             Emitters.RemoveAt(at);
-            Rain.EmitterGone(at); Foam.EmitterGone(at);
+            Rain.EmitterGone(at); Foam.EmitterGone(at); e.Fill.Dispose();
             // painted goo stays, in the colour it has now
             for (int i = 0; i < Strands.NCount; i++)
                 if (Strands.N[i].Em == at) { Strands.N[i].Em = -1; Strands.N[i].OwnCol = true; Strands.N[i].Col = e.Colour; }
@@ -198,6 +201,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
 
         public void RemoveAll()
         {
+            foreach (var e in Emitters) e.Fill.Dispose();
             Emitters.Clear();
             foreach (var m in _meshes) m.Hide();
             Rain.Clear(); Foam.Clear();
@@ -212,6 +216,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             Rec.Blend = 0.5f;
             ExtraObjects.Clear();
             Picked.Clear();
+            Outside.Clear();
+            Rec.PileBlend = 1.5f;
             Frozen = false;
             _nextSkins = 0f;
             // nothing of the last scene is left over
@@ -242,8 +248,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 if (e.Shader.Key == key) e.Shader.Set(null);
             }
             ExtraObjects.Remove(key);
-            Picked.Remove(key);
-            foreach (var e in Emitters) { e.Surfaces.Remove(key); e.Picked.Remove(key); }
+            Picked.Remove(key); Outside.Remove(key);
+            foreach (var e in Emitters) { e.Surfaces.Remove(key); e.Picked.Remove(key); e.Outside.Remove(key); }
             _nextSkins = 0f;
         }
 
@@ -409,6 +415,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             // each source's own list; a mesh in several is made once, and knows whose goo lands on it
             var want = new Dictionary<Renderer, bool[]>();
             var found = new Dictionary<int, List<FoundMesh>>();
+            foreach (var m in Strands.Skin.Meshes) { m.OutFor = null; m.OutAll = m.AnyOut = false; }
             for (int ei = -1; ei < ne; ei++)
             {
                 // without sources the scene's own list (goo without a source lands on all)
@@ -423,6 +430,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                     List<FoundMesh> all;
                     if (!found.TryGetValue(key, out all)) found[key] = all = new List<FoundMesh>(MeshFinder.Of(oci));
                     var cha = MeshFinder.Chara(oci);
+                    bool outside = (ei < 0 ? Outside : Emitters[ei].Outside).Contains(key) && (ei < 0 || !Emitters[ei].IsPuddle);
                     foreach (var f in all)
                     {
                         if (f.Rend == null || !(only == null || only.Contains(f.Path) || (f.Group != "" && only.Contains(f.Group)))) continue;
@@ -435,6 +443,10 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                             Strands.Skin.Meshes[at].Bare = cha != null && (f.Group == "@body" || f.Group == "@face");
                         }
                         if (ei >= 0) by[ei] = true;
+                        if (!outside) continue;
+                        var sm = Strands.Skin.Meshes[Register(f.Rend, key, f.Path, cha)];
+                        sm.OutAll = sm.AnyOut = true;
+                        if (ei >= 0) (sm.OutFor ?? (sm.OutFor = new bool[ne]))[ei] = true;
                     }
                 }
             }
@@ -557,11 +569,11 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         /// <summary>Goo of this source (null: of every source) no longer lands on it.</summary>
         public void RemoveSurface(int key, Emitter from = null)
         {
-            if (from != null) { from.Surfaces.Remove(key); from.Picked.Remove(key); }
+            if (from != null) { from.Surfaces.Remove(key); from.Picked.Remove(key); from.Outside.Remove(key); }
             else
             {
-                ExtraObjects.Remove(key); Picked.Remove(key);
-                foreach (var e in Emitters) { e.Surfaces.Remove(key); e.Picked.Remove(key); }
+                ExtraObjects.Remove(key); Picked.Remove(key); Outside.Remove(key);
+                foreach (var e in Emitters) { e.Surfaces.Remove(key); e.Picked.Remove(key); e.Outside.Remove(key); }
             }
             RefreshSurfaces();
         }
@@ -569,6 +581,15 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         /// <summary>What a source's goo lands on; the scene's own list for null.</summary>
         public List<int> SurfacesOf(Emitter e) => e != null ? e.Surfaces : ExtraObjects;
         public Dictionary<int, HashSet<string>> PickedOf(Emitter e) => e != null ? e.Picked : Picked;
+        public HashSet<int> OutsideOf(Emitter e) => e != null ? e.Outside : Outside;
+
+        /// <summary>0.22.0: goo of this source (null: of every source) lands only on the outside of it, or on both sides again.</summary>
+        public void SetOutside(int key, bool on, Emitter of = null)
+        {
+            foreach (var set in of != null ? new[] { of.Outside } : new[] { Outside }.Concat(Emitters.Select(e => e.Outside)).ToArray())
+                if (on) set.Add(key); else set.Remove(key);
+            RefreshSurfaces();
+        }
 
         /// <summary>
         /// A new source starts as `from` is (the one open in the window): its look, clearing, limit and what it lands on.
@@ -583,7 +604,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             e.MaxBlobs = from != null ? from.MaxBlobs : Strands.MaxNodes;
             e.FloorOn = from != null ? from.FloorOn : FloorOn;
             e.UsePlanes = from != null ? from.UsePlanes : UsePlanes;
-            e.TakeSurfaces(SurfacesOf(from), PickedOf(from));
+            e.TakeSurfaces(SurfacesOf(from), PickedOf(from), OutsideOf(from));
             _nextSkins = 0f;
         }
 
@@ -599,7 +620,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             e.P[(int)Pm.Kind] = Mathf.Clamp(kind, 0, 2);
             e.P[(int)Pm.Emitting] = 0f;
             e.Reset();
-            Rain.ClearEmitter(e.Index); Foam.ClearEmitter(e.Index);
+            Rain.ClearEmitter(e.Index); Foam.ClearEmitter(e.Index); e.Fill.Clear(0f);
             var d = Params.All;
             bool gooColour = e[Pm.ColR] == d[(int)Pm.ColR].Default && e[Pm.ColG] == d[(int)Pm.ColG].Default && e[Pm.ColB] == d[(int)Pm.ColB].Default;
             if (kind != 0 && gooColour) GooPresets.PutLook("Water", e, Look);
@@ -617,6 +638,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 // rain's drops, splashes and wet patches go at once (they are not kept by Undo)
                 Rain.Clear(); Foam.Clear();
                 // each source's goo fades as that source says; goo without a source as the scene says
+                foreach (var e in Emitters) e.Fill.Clear(e.ClearFade);
                 bool same = true;
                 foreach (var e in Emitters) same &= Mathf.Abs(e.ClearFade - ClearFade) < 1e-4f;
                 if (same && ClearFade > 0.01f)
@@ -644,7 +666,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         /// <summary>The goo of one emitter (-1: goo without one) goes, at once or fading over `fade` seconds.</summary>
         private void ClearOf(int em, float fade, bool keepPaint)
         {
-            if (em >= 0) { Rain.ClearEmitter(em); Foam.ClearEmitter(em); }
+            if (em >= 0) { Rain.ClearEmitter(em); Foam.ClearEmitter(em); Emitters[em].Fill.Clear(fade); }
             if (fade > 0.01f)
             {
                 Strands.StartFade(em < 0 ? -2 : em, 1f / fade, keepPaint);
@@ -670,7 +692,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         private bool ClearsAllAtLoop()
         {
             if (Emitters.Count == 0) return ClearAtLoop;
-            foreach (var e in Emitters) if (!e.ClearAtLoop) return false;
+            foreach (var e in Emitters) if (!e.ClearAtLoop || e.Keep > 0f) return false;
             return true;
         }
 
@@ -685,7 +707,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         /// <summary>Painted goo too, at once.</summary>
         public void ClearEverything()
         {
-            Live(() => { _undo = GooState.Write(this); Rain.Clear(); Foam.Clear(); Strands.Clear(false); Pools.Clear(false); Pairs.RemoveAll(this); Strokes.Clear(); });
+            Live(() => { _undo = GooState.Write(this); Rain.Clear(); Foam.Clear(); foreach (var e in Emitters) e.Fill.Clear(0f); Strands.Clear(false); Pools.Clear(false); Pairs.RemoveAll(this); Strokes.Clear(); });
         }
 
         /// <summary>0.19.0: the brush's last strokes.</summary>
@@ -720,6 +742,9 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
 
         /// <summary>The goo that was put away is not wanted any more.</summary>
         public void ForgetLive() { _live = null; }
+
+        /// <summary>The goo itself again, as it was before the recording was shown.</summary>
+        public void BackToLive() { if (_live != null) { var b = _live; _live = null; GooState.Read(this, b, null); } }
 
         // ------------------------------------------------------------------ time
 
@@ -774,6 +799,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             if (Strands.Rand == 0) Strands.Rand = 1;
             Rain.Seed(t);
             Foam.Seed(t);
+            for (int i = 0; i < Emitters.Count; i++) if (Emitters[i].Fill.Sim != null) Emitters[i].Fill.Sim.Rand = (Strands.Rand ^ ((uint)(i + 1) * 0x9E3779B9u)) | 1u;
         }
 
         // ------------------------------------------------------------------ the frame
@@ -786,6 +812,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         /// </summary>
         private void OnCull(Camera cam)
         {
+            if (Mirrored(cam)) { if (GoesInMirror(cam)) Draw.MirrorBegin(cam); return; }
             if (!_late || !Draw.Draws(cam)) return;
             // BubbleBody still reshapes the skin in this culling: what lies on it goes after that (OnBubble)
             if (BubbleBridge.WillSolve) { LateWaits++; return; }
@@ -852,8 +879,26 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             }
         }
 
+        /// <summary>
+        /// 0.21.0: a mirror's camera: what it sees is mirrored, left and right swapped. That is so for the game's mirrors, for
+        /// water that mirrors and for a puddle's own (PuddleMirror), whatever made them, and for no other camera.
+        /// </summary>
+        public static bool Mirrored(Camera cam)
+        {
+            Matrix4x4 m = cam.worldToCameraMatrix;
+            return m.m00 * (m.m11 * m.m22 - m.m12 * m.m21) - m.m01 * (m.m10 * m.m22 - m.m12 * m.m20) + m.m02 * (m.m10 * m.m21 - m.m11 * m.m20) > 0f;
+        }
+
+        /// <summary>There is goo, bubbles or water to be drawn in it, and it shows what is on the goo's layer.</summary>
+        private bool GoesInMirror(Camera cam) => GooPlugin.InMirrors.Value && Draw.Ok && (cam.cullingMask & (1 << 10)) != 0 && (Draw.Count > 0 || AnyFill || BubbleDraw.Any || Puddles.List.Count > 0);
+
+        private void OnPost(Camera cam) { Draw.MirrorEnd(cam); }
+
         private void OnPre(Camera cam)
         {
+            Puddles.Before(cam);
+            // goo that still waits for its late place is drawn here where it was in the last picture
+            Draw.MirrorRecord(cam, Look, BubbleDraw);
             if (!Draw.Ok || !Draw.Draws(cam)) return;
             // BubbleBody did not solve in a culling before this render: the goo is put on now, never left out
             if (_late) LatePass();
@@ -882,6 +927,11 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
 
             if (!FollowScale && delta > 0f && Time.timeScale > 0.01f) delta /= Time.timeScale;
 
+            bool keeps = false;
+            System.Array.Clear(Pools.Keep, 0, Pools.Keep.Length);
+            foreach (var e in Emitters) if (e.Keep > 0f) { Pools.Keep[e.Index] = e.Keep; keeps = true; }
+            KeepsPile = keeps;
+
             if (Rec.Playing(this))
             {
                 if (_live == null) _live = GooState.Write(this);
@@ -893,7 +943,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 foreach (var e in Emitters) e.FoamTrigger(playing);
                 RainLive(delta, playing);
                 PlayRecording();
-                Puddles.Frame(this, Mathf.Max(0f, delta), Draw.PuddleShader, Draw.PuddleLate, wrapped || started || delta < 0f);
+                Puddles.Frame(this, Mathf.Max(0f, delta), Draw, wrapped || started || delta < 0f);
                 return;
             }
             if (_live != null) { var b = _live; _live = null; GooState.Read(this, b, null); }
@@ -903,7 +953,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 // Stop puts Timeline's cursor on the keys at 0: without this they would not count as new when it plays
                 foreach (var e in Emitters)
                 {
-                    e.Squirt.NewLoop(); e.Burst.NewLoop(); e.FadeBurst.NewLoop(); e.JuiceLoop(); e.Between.NewLoop(); e.Clear.NewLoop(); e.Foam.NewLoop();
+                    e.Squirt.NewLoop(); e.Burst.NewLoop(); e.FadeBurst.NewLoop(); e.JuiceLoop(); e.Filling.NewLoop(); e.Between.NewLoop(); e.Clear.NewLoop(); e.Foam.NewLoop();
                 }
                 ClearAll.NewLoop();
             }
@@ -912,13 +962,13 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 _acc = 0f;
                 Pairs.Rest();
                 // recording the blend's tail: the goo goes on as if the loop had not ended
-                if (Rec.KeepsGoo && delta >= 0f) { }
-                else if (delta < 0f || ClearsAllAtLoop()) { Rain.Clear(); Foam.Clear(); Strands.Clear(ProtectPaint); Pools.Clear(ProtectPaint); foreach (var e in Emitters) e.Reset(); }
+                if ((Rec.KeepsGoo && delta >= 0f) || (Rec.Recording && KeepsPile)) { }
+                else if (delta < 0f || ClearsAllAtLoop()) { Rain.Clear(); Foam.Clear(); foreach (var e in Emitters) e.Fill.Clear(0f); Strands.Clear(ProtectPaint); Pools.Clear(ProtectPaint); foreach (var e in Emitters) e.Reset(); }
                 else
                 {
                     // each source as it is set; goo without a source when the scene says so
                     foreach (var e in Emitters)
-                        if (e.ClearAtLoop) { Rain.ClearEmitter(e.Index); Foam.ClearEmitter(e.Index); Strands.ClearEmitter(e.Index, ProtectPaint); Pools.ClearEmitter(e.Index, ProtectPaint); e.Reset(); }
+                        if (e.ClearAtLoop && e.Keep <= 0f) { Rain.ClearEmitter(e.Index); Foam.ClearEmitter(e.Index); e.Fill.Clear(0f); Strands.ClearEmitter(e.Index, ProtectPaint); Pools.ClearEmitter(e.Index, ProtectPaint); e.Reset(); }
                     if (ClearAtLoop) { Strands.ClearEmitter(-1, ProtectPaint); Pools.ClearEmitter(-1, ProtectPaint); }
                 }
                 foreach (var e in Emitters) e.LoopStart();
@@ -966,16 +1016,19 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             Strands.FollowHeld();
             Pools.FollowSkin(Strands.Skin);
             pt = Prof.Lap(Prof.FollowFirst, pt);
+            if (steps > 0) foreach (var e in Emitters) if (e.Fill.Sim != null) e.Fill.Frame(steps * StrandSolver.Step, _cam);
             int done = 0;
             for (int s = 0; s < steps; s++)
             {
                 done++;
+                Strands.StepsHere = s == 0 ? steps : 0;
                 StrandSolver.Phase = 16; Pairs.Step(this);
                 Strands.StepOnce();
                 // 0.10.0: what fell into a puddle, then where rain landed
                 Puddles.Catch(this, Strands, Emitters, StrandSolver.Step);
                 RainLanded();
                 pt = Prof.Now;
+                Strands.Skin.Fresh = s == 0 ? steps : 0;
                 // 0.11.0: rain's own drops
                 Rain.Step(this, StrandSolver.Step, true);
                 // 0.14.0: bubbles
@@ -984,6 +1037,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 StrandSolver.Phase = 15; foreach (var e in Emitters) e.Step(StrandSolver.Step, (float)s / steps, (s + 1f) / steps); pt = Prof.Lap(Prof.Emitters, pt);
                 StrandSolver.Phase = 0;
             }
+            if (done > 0) Strands.Skin.Remember();
+            if (done > 0) foreach (var e in Emitters) e.Fill.FrameDone();
             Prof.Steps += done; Prof.Frames++;
             pt = Prof.Now;
             if (done > 0) _stepMs += (Mathf.Min(20f, ((float)_sw.Elapsed.TotalMilliseconds - MsBake) / done) - _stepMs) * 0.2f;
@@ -995,7 +1050,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             MsStep = (float)_sw.Elapsed.TotalMilliseconds - MsBake;
             pt = Prof.Lap(Prof.After, pt);
 
-            Puddles.Frame(this, done * StrandSolver.Step, Draw.PuddleShader, Draw.PuddleLate, wrapped || started);
+            Puddles.Frame(this, done * StrandSolver.Step, Draw, wrapped || started);
             pt = Prof.Lap(Prof.Puddles, pt);
             Present();
             Prof.Lap(Prof.Present, pt);
@@ -1026,10 +1081,12 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             PlaceSurfaces(Mathf.Max(steps, 1) * StrandSolver.Step);
             for (int s = 0; s < steps; s++)
             {
+                Strands.Skin.Fresh = s == 0 ? steps : 0;
                 Rain.Step(this, StrandSolver.Step, false);
                 Foam.Step(this, StrandSolver.Step, (s + 1f) / steps);
                 foreach (var e in Emitters) { e.RainStep(StrandSolver.Step, (float)s / steps, (s + 1f) / steps); e.FoamStep(StrandSolver.Step, (float)s / steps, (s + 1f) / steps); }
             }
+            if (steps > 0) Strands.Skin.Remember();
         }
 
         private void PlayRecording()
@@ -1430,10 +1487,11 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         /// </summary>
         private void MakeSplats()
         {
-            float w; byte[] pass, tail;
-            if (!Rec.Playing(this) || !Rec.Blending(TimelineClock.PlaybackTime, out w, out pass, out tail))
+            float w, wp; byte[] pass, tail;
+            if (!Rec.Playing(this) || !Rec.Blending(TimelineClock.PlaybackTime, out w, out wp, out pass, out tail))
             {
                 BuildSplats();
+                Fills(1f, false, true);
                 Trails.Build(this, Draw);
                 BubbleDraw.Build(this, _cam);
                 return;
@@ -1443,15 +1501,40 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             BuildSplats();
             int n0 = Draw.Count;
             var m0 = MeshCounts();
-            Weigh(0, n0, m0, null, w);
+            Weigh(0, n0, m0, null, w, wp);
+            Fills(w, false, false);
             Rec.Put(this, tail);
             _tailShown = true;
             BuildSplats(true);
-            Weigh(n0, Draw.Count, MeshCounts(), m0, 1f - w);
+            Weigh(n0, Draw.Count, MeshCounts(), m0, 1f - w, 1f - wp);
             Blends++;
+            Fills(1f - w, true, true);
             Trails.Build(this, Draw);
             BubbleDraw.Build(this, _cam);
         }
+
+        /// <summary>0.23.0: the goo in each source's flat shape, where the source is now.</summary>
+        private void Fills(float weight, bool more, bool last)
+        {
+            if (last) AnyFill = false;
+            foreach (var e in Emitters)
+            {
+                var f = e.Fill;
+                if (!f.Any && f.Drawn == null) continue;
+                if (f.Drawn == null) f.Drawn = new FillDraw();
+                long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                f.Drawn.Take(f, weight, more);
+                if (!last) continue;
+                if (e.Src.Ok) f.Face(_cam);
+                f.Drawn.Finish(f, Draw.FillShader);
+                f.DrawTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t0; f.Built++;
+                AnyFill |= f.Drawn.Any;
+            }
+            if (last) Draw.Fills = AnyFill ? Emitters : null;
+        }
+
+        /// <summary>There is goo in a flat shape to be drawn.</summary>
+        public bool AnyFill;
 
         /// <summary>Frames drawn blended from two states, for the tests.</summary>
         public int Blends;
@@ -1463,14 +1546,25 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             return c;
         }
 
-        private void Weigh(int from, int to, int[] meshTo, int[] meshFrom, float w)
+        private static void Weigh(ref Splat s, float w, float wp)
+        {
+            float k = s.layer > 0.9f ? wp : w;
+            s.weight *= k;
+            if (s.hole > 0f) s.hole *= k;
+            if (k < 0.002f) s.radius = 0f;       // nothing of it: it hides nothing either
+        }
+
+        /// <summary>A source keeps the size of its pile.</summary>
+        public bool KeepsPile;
+
+        private void Weigh(int from, int to, int[] meshTo, int[] meshFrom, float w, float wp)
         {
             var a = Draw.Splats;
-            for (int i = from; i < to; i++) a[i].weight *= w;
+            for (int i = from; i < to; i++) Weigh(ref a[i], w, wp);
             for (int m = 0; m < _meshes.Count && m < meshTo.Length; m++)
             {
                 var l = _meshes[m].Splats;
-                for (int i = meshFrom != null && m < meshFrom.Length ? meshFrom[m] : 0; i < meshTo[m]; i++) { var s = l[i]; s.weight *= w; l[i] = s; }
+                for (int i = meshFrom != null && m < meshFrom.Length ? meshFrom[m] : 0; i < meshTo[m]; i++) { var s = l[i]; Weigh(ref s, w, wp); l[i] = s; }
             }
         }
 

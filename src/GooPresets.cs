@@ -23,7 +23,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         public static readonly Dictionary<string, Dictionary<string, float>> BuiltInLooks = new Dictionary<string, Dictionary<string, float>>();
 
         /// <summary>A physics preset leaves these alone: pouring on or off, and what a shader preset holds.</summary>
-        private static bool Physics(ParamDef p) => p.Id != Pm.Emitting && p.Id != Pm.Kind && p.Group != "Colour" && p.Group != "Shader" && p.Group != "Puddle" && p.Group != "Waves" && p.Group != "Rain power" && p.Group != "Rain colour" && p.Group != "Foam look";
+        private static bool Physics(ParamDef p) => p.Id != Pm.Emitting && p.Id != Pm.Kind && p.Group != "Colour" && p.Group != "Shader" && p.Group != "Puddle" && p.Group != "Waves" && p.Group != "Ocean" && p.Group != "Fill shape" && p.Group != "Rain power" && p.Group != "Rain colour" && p.Group != "Foam look";
 
         private static bool IsColour(string key) => key == "ColR" || key == "ColG" || key == "ColB" || key == "Clear";
 
@@ -69,6 +69,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             L("Fresh glossy", Col(0.98f, 0.98f, 0.96f, 0.35f), k => { k.AlphaHead = 0.95f; k.AlphaTail = 0.4f; k.Spec = 1f; k.SpecSize = 0.025f; k.Shade = 0.75f; k.Fresnel = 0.45f; k.Relief = 11f; });
             L("Clear wet", Col(0.95f, 0.97f, 1f, 0.85f), k => { k.AlphaHead = 0.6f; k.AlphaTail = 0.25f; k.Fresnel = 0.6f; k.Spec = 1f; k.SpecSize = 0.02f; k.Shade = 0.4f; k.Light = 0.5f; });
             L("Lotion cream", Col(1f, 0.98f, 0.94f, 0.05f), k => { k.AlphaHead = 1f; k.AlphaTail = 0.85f; k.Spec = 0.25f; k.SpecSize = 0.08f; k.Shade = 0.8f; k.EdgeSoft = 0.1f; k.Fresnel = 0.1f; });
+            L("Folded cream", Col(0.80f, 0.753f, 0.631f, 0f), k => { k.AlphaHead = k.AlphaTail = 1f; k.Fresnel = 0f; k.Spec = 1f; k.SpecSize = 0.05f; k.SpecCol = new Color(0.99f, 0.95f, 0.9f); k.Shade = 1f; k.ShadeCol = new Color(0.765f, 0.70f, 0.59f); k.Light = 0f; });
             L("Manga white", Col(1f, 1f, 1f, 0.1f), k => { k.Preset(1); k.LineWidth = 1.8f; });
 
             // physics; the colours given here become the shader preset of the same name
@@ -237,6 +238,25 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         }
 
         public static void Delete(string name) { Load(); if (Own.Remove(name)) Write(PhysicsFile, Own); }
+
+        /// <summary>0.23.0: shapes for FILL: length, five widths, round end, stretch, wobble. The rest stays as it is.</summary>
+        public static readonly Dictionary<string, float[]> Shapes = new Dictionary<string, float[]>
+        {
+            // 1.0.0: a ball of 10 cm, cut off flat at its opening; a new source starts with it (Params)
+            { "Sphere", new[] { 9.94f, 1.5f, 8.47f, 9.97f, 9.24f, 5.41f, 2f, 0f, 0.5f } },
+            { "Bottle", new[] { 17f, 2.2f, 2.8f, 7f, 7.5f, 7.5f, 0.25f, 0f, 0.5f } },
+            { "Flask", new[] { 14f, 2.4f, 2.4f, 4f, 9f, 11f, 0.2f, 0f, 0.5f } },
+            { "Glass", new[] { 11f, 7f, 6.8f, 6.5f, 6.2f, 5.8f, 0.15f, 0f, 0.5f } },
+        };
+
+        public static void PutShape(string name, Emitter e)
+        {
+            float[] v;
+            if (!Shapes.TryGetValue(name, out v)) return;
+            var to = new[] { Pm.FsLength, Pm.FsW0, Pm.FsW1, Pm.FsW2, Pm.FsW3, Pm.FsW4, Pm.FsRound, Pm.FsStretch, Pm.FsWobble };
+            for (int i = 0; i < to.Length; i++) e.P[(int)to[i]] = v[i];
+            e.P[(int)Pm.FsBend] = e.P[(int)Pm.FsHang] = 0f;
+        }
 
         public static void Put(string name, Emitter e)
         {

@@ -147,6 +147,10 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
 
         public void Hide() { if (_go != null && _go.activeSelf) _go.SetActive(false); }
 
+        /// <summary>0.25.0: when it is drawn; -1: as its shader says.</summary>
+        public void Queue(int q) { if (_mat != null && _queue != q) { _queue = q; _mat.renderQueue = q; } }
+        private int _queue = -1;
+
         public void Dispose()
         {
             if (_go != null) Object.Destroy(_go);
@@ -187,6 +191,9 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             _sw.Reset(); _sw.Start();
             var rain = sys.Rain;
             Looks(sys);
+            // a sea is as good as solid and writes depth: drops and splashes over it are drawn after it
+            int queue = sys.Puddles.SeaQueue();
+            _trails.Queue(queue); _splash.Queue(queue);
             BuildTrails(sys, rain, draw.RainTrailShader);
             MsParts[0] = (float)_sw.Elapsed.TotalMilliseconds;
             BuildSplashes(sys, rain, draw.RainSplashShader, draw.RainAtlas);
@@ -229,6 +236,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 var em = es[e];
                 Color c = Tint(sys, e);
                 float clear = c.a;
+                // 0.25.0: spray off the sea is white, however dark the water is
+                if (em.IsPuddle && em[Pm.SeaHigh] > 0f) c = Color.Lerp(c, new Color(0.9f, 0.95f, 1f, clear), 0.85f);
                 _emCol[e] = c;
                 Color d = Lighter(c, clear, 1f);
                 _dropCol[e] = new Color(d.r * em[Pm.RainR], d.g * em[Pm.RainG], d.b * em[Pm.RainB], 1f);
