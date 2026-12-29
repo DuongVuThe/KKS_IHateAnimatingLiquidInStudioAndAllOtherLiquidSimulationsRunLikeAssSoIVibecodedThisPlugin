@@ -248,6 +248,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         /// <summary>The studio camera, kept ready: the command buffer on it, its depth texture on.</summary>
         public void Attach(Camera cam)
         {
+            if (_sets.Count > 0) FreeSets(60);
             if (cam != _cam)
             {
                 if (_cam != null && _cb != null) _cam.RemoveCommandBuffer(At, _cb);
@@ -466,6 +467,41 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             _mirror = null;
         }
 
+        // 1.0.1: KK (Unity 5.6) never gives back what a command buffer borrows with GetTemporaryRT while a camera draws inside
+        // another's culling, as mirrors do: 70 MB more with each picture, until the graphics card was gone and Studio with it.
+        // Mirrors get images of their own, kept by size.
+        private sealed class MirrorSet { public int W, H, Used; public readonly RenderTexture[] T = new RenderTexture[7]; }
+        private readonly List<MirrorSet> _sets = new List<MirrorSet>();
+
+        private MirrorSet SetFor(int w, int h, bool gone)
+        {
+            MirrorSet s = null;
+            for (int i = 0; i < _sets.Count; i++) if (_sets[i].W == w && _sets[i].H == h) s = _sets[i];
+            if (s == null) _sets.Add(s = new MirrorSet { W = w, H = h });
+            s.Used = Time.frameCount;
+            // 0: the nearest goo; 1-4: field, colour and the same of what is behind; 5, 6: what is gone, only when some is
+            for (int i = 0; i < (gone ? 7 : 5); i++)
+            {
+                if (s.T[i] != null && s.T[i].IsCreated()) continue;
+                if (s.T[i] == null)
+                    s.T[i] = new RenderTexture(w, h, 0, i == 0 ? RenderTextureFormat.RFloat : RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear)
+                    { name = "StringGooMirror" + i, filterMode = i == 0 ? FilterMode.Point : FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave };
+                s.T[i].Create();
+            }
+            return s;
+        }
+
+        /// <summary>Images of mirrors that are not in view any more go.</summary>
+        private void FreeSets(int olderThan)
+        {
+            for (int i = _sets.Count - 1; i >= 0; i--)
+            {
+                if (Time.frameCount - _sets[i].Used <= olderThan) continue;
+                foreach (var t in _sets[i].T) if (t != null) { t.Release(); Object.Destroy(t); }
+                _sets.RemoveAt(i);
+            }
+        }
+
         /// <summary>The light goo and bubbles are drawn with: its direction as the camera sees it, and its colour.</summary>
         private void LightFor(Camera cam, out Vector3 v, out Color light)
         {
@@ -584,6 +620,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             if (gone) GoneBatches++;
 
             int verts = count * 6;
+            if (to == _cbMirror) { InMirror(cb, field, composite, w, h, verts, gone); return; }
             for (int layer = 1; layer >= 0; layer--)
             {
                 int near = layer == 1 ? NearPool : NearStr, fid = layer == 1 ? FieldPool : FieldStr;
@@ -641,6 +678,32 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 if (gone) { cb.ReleaseTemporaryRT(gid); cb.ReleaseTemporaryRT(bgid); }
             }
             if (placed) placer.Show(cam, rect, img, dep, Mathf.RoundToInt(k.Queue), depth);
+        }
+
+        /// <summary>Batch1's drawing for a mirror: the same, into images of its own.</summary>
+        private void InMirror(CommandBuffer cb, Material field, Material composite, int w, int h, int verts, bool gone)
+        {
+            var s = SetFor(w, h, gone).T;
+            for (int layer = 1; layer >= 0; layer--)
+            {
+                cb.SetRenderTarget(s[0]);
+                cb.ClearRenderTarget(false, true, new Color(1e6f, 0f, 0f, 0f));
+                cb.DrawProcedural(Matrix4x4.identity, field, layer * 2, MeshTopology.Triangles, verts, 1);
+                cb.SetGlobalTexture(NearId, s[0]);
+                var t = gone ? _six : _four;
+                for (int i = 0; i < t.Length; i++) t[i] = s[i + 1];
+                cb.SetRenderTarget(t, s[1]);
+                cb.ClearRenderTarget(false, true, Color.clear);
+                cb.DrawProcedural(Matrix4x4.identity, field, layer * 2 + 1, MeshTopology.Triangles, verts, 1);
+                cb.SetGlobalTexture(FieldId, s[1]);
+                cb.SetGlobalTexture(ColId, s[2]);
+                cb.SetGlobalTexture(BackId, s[3]);
+                cb.SetGlobalTexture(BackColId, s[4]);
+                if (gone) { cb.SetGlobalTexture(GoneId, s[5]); cb.SetGlobalTexture(BackGoneId, s[6]); }
+                cb.SetRenderTarget(BuiltinRenderTextureType.CameraTarget);
+                cb.DrawProcedural(Matrix4x4.identity, composite, 2, MeshTopology.Triangles, 6, 1);
+                cb.DrawProcedural(Matrix4x4.identity, composite, 0, MeshTopology.Triangles, 6, 1);
+            }
         }
 
         private Splat[] _rs;
@@ -703,6 +766,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             if (_cam != null && _cb != null) _cam.RemoveCommandBuffer(At, _cb);
             if (_earlyCam != null && _cbEarly != null) _earlyCam.RemoveCommandBuffer(Early, _cbEarly);
             MirrorEnd(_mirror);
+            FreeSets(-1);
             _cam = null; _earlyCam = null;
             _buffer?.Release();
             _buffer = null;

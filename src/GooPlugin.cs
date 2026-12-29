@@ -25,7 +25,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         /// <summary>Kept from String Goo: scenes, Timeline keys and the config file are saved under it.</summary>
         public const string Guid = "studio.string.goo";
         public const string Name = "IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIVibecodedThisPlugin";
-        public const string Version = "1.0.0";
+        public const string Version = "1.0.1";
 
         internal static ManualLogSource Log;
         internal static ConfigEntry<KeyboardShortcut> WindowHotkey;
