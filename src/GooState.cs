@@ -18,6 +18,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         private const int StillMark = 0x314C5453;    // "STL1": two-point strings without physics, last in a state (0.19.0), when there are any
         private const int RestMark = 0x31545352;     // "RST1": where lying goo is on the meshes as they were made, last in a state (0.16.0)
         private const int FillMark = 0x314C4946;     // "FIL1": goo in flat shapes (0.23.0), last in a state, when there is any
+        private const int SwayFrameMark = 0x31575342; // "BSW1": balloons in a recorded frame: how far they have swollen (1.0.4)
+        private const int TipFrameMark = 0x33464C46;  // "FLF3": the ones with depth that tipped over (1.0.4)
         private const int FillFrameMark = 0x31464C46; // "FLF1": the same in a recorded frame, after its era: older versions stop there
         private const int DeepFrameMark = 0x32464C46; // "FLF2": the ones with depth (0.24.0), after those
         private const int EraMark = 0x31415245;      // "ERA1": in a recorded frame, last: which of the recording's mesh lists it goes by (0.16.0)
@@ -889,24 +891,37 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                     }
                 }
                 if (era >= 0) { w.Write(EraMark); w.Write(era); }
-                for (int deep = 0; deep < 2; deep++)
+                for (int deep = 0; deep < 3; deep++)
                 {
                     int fills = 0;
-                    foreach (var e in sys.Emitters) if (e.Fill.Any && e.Fill.Sim.Depth > 0f == (deep == 1)) fills++;
+                    foreach (var e in sys.Emitters) if (e.Fill.Shown && Kind(e.Fill.Sim) == deep) fills++;
                     if (fills == 0) continue;
-                    w.Write(deep == 1 ? DeepFrameMark : FillFrameMark);
+                    w.Write(deep == 2 ? TipFrameMark : deep == 1 ? DeepFrameMark : FillFrameMark);
                     w.Write(fills);
                     foreach (var e in sys.Emitters)
                     {
-                        if (!e.Fill.Any || e.Fill.Sim.Depth > 0f != (deep == 1)) continue;
+                        if (!e.Fill.Shown || Kind(e.Fill.Sim) != deep) continue;
                         w.Write((sbyte)e.Index);
-                        if (deep == 1) e.Fill.Sim.WriteFrameDeep(w); else e.Fill.Sim.WriteFrame(w);
+                        if (deep > 0) e.Fill.Sim.WriteFrameDeep(w); else e.Fill.Sim.WriteFrame(w);
+                    }
+                }
+                int skins = 0;
+                foreach (var e in sys.Emitters) if (e.Fill.Shown && (e.Fill.Skin || e.Fill.Sway.Big != 1f)) skins++;
+                if (skins > 0)
+                {
+                    w.Write(SwayFrameMark);
+                    w.Write(skins);
+                    foreach (var e in sys.Emitters)
+                    {
+                        if (!e.Fill.Shown || !(e.Fill.Skin || e.Fill.Sway.Big != 1f)) continue;
+                        w.Write((sbyte)e.Index); w.Write(e.Fill.Sway.Big);
                     }
                 }
                 return ms.ToArray();
             }
         }
 
+        private static int Kind(FillSim s) => s.Depth <= 0f ? 0 : s.Tips ? 2 : 1;
         private static void Hv(BinaryWriter w, Vector3 v) { w.Write(H(v.x)); w.Write(H(v.y)); w.Write(H(v.z)); }
         private static Vector3 Hv(BinaryReader r) => new Vector3(F(r.ReadUInt16()), F(r.ReadUInt16()), F(r.ReadUInt16()));
 
@@ -930,7 +945,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             var S = sys.Strands;
             S.Clear(false);
             sys.Pools.Clear(false);
-            foreach (var e in sys.Emitters) if (e.Fill.Any) e.Fill.Sim.Empty();
+            foreach (var e in sys.Emitters) { if (e.Fill.Any) e.Fill.Sim.Empty(); e.Fill.InFrame = false; if (e.Fill.Sway.Big != 1f) e.Fill.Sway.Big = 1f; }
             System.Func<int, int> to = x =>
             {
                 if (ids == null || x < 0) return x;
@@ -1082,7 +1097,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                         continue;
                     }
                     if (mark == EraMark) { LastEra = r.ReadInt32(); continue; }
-                    if (mark == FillFrameMark || mark == DeepFrameMark)
+                    if (mark == FillFrameMark || mark == DeepFrameMark || mark == TipFrameMark)
                     {
                         int fills = r.ReadInt32();
                         for (int i = 0; i < fills; i++)
@@ -1092,7 +1107,19 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                             var f = em >= 0 && em < sys.Emitters.Count ? sys.Emitters[em].Fill : null;
                             if (f != null && f.Sim == null) f.Sim = new FillSim();
                             var sim = f != null ? f.Sim : new FillSim();
-                            if (mark == DeepFrameMark) sim.ReadFrameDeep(r); else sim.ReadFrame(r);
+                            if (mark != FillFrameMark) sim.ReadFrameDeep(r, mark == TipFrameMark); else sim.ReadFrame(r);
+                            if (f != null) f.InFrame = true;
+                        }
+                        continue;
+                    }
+                    if (mark == SwayFrameMark)
+                    {
+                        int skins = r.ReadInt32();
+                        for (int i = 0; i < skins; i++)
+                        {
+                            int em = to(r.ReadSByte());
+                            float big = r.ReadSingle();
+                            if (em >= 0 && em < sys.Emitters.Count) sys.Emitters[em].Fill.Sway.Big = big;
                         }
                         continue;
                     }

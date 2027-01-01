@@ -26,6 +26,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         public int Count, AsGoo, AsBalls;
 
         public bool Any => Count > 0;
+        public bool InView(Plane[] planes) => _over.Count > 0 && _over.Mesh != null && GeometryUtility.TestPlanesAABB(planes, _over.Mesh.bounds);
 
         public void Build(GooSystem sys, Camera cam)
         {

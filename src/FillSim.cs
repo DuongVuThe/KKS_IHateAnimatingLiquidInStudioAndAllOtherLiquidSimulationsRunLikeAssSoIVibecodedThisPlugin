@@ -78,7 +78,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             }
         }
 
-        public void Clear() { Count = 0; ThN = AirN = 0; Given = _pulled = false; _stir = 0f; Shape.Rest(); _side = false; LeftN = 0; _pump = _row = 0f; _calm = 0; _gx = 0; _still = 0; Resting = false; Seen++; }
+        public void Clear() { Count = 0; ThN = AirN = 0; Given = _pulled = false; _stir = 0f; _whN = 0; _zeal = _stirs = 0f; Shape.Rest(); _side = false; LeftN = 0; _pump = _row = 0f; _calm = 0; _gx = 0; _still = 0; Resting = false; Seen++; }
 
         /// <summary>How fine the goo is: `detail` blobs would fill the shape as it is set now. Only while it is empty.</summary>
         public void Detail(ref FillCfg c, float detail)
@@ -104,6 +104,50 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                     if (d < _h) { float q = 1f - d / _h; r += q * q; }
                 }
             _rho0 = r;
+        }
+
+        // ------------------------------------------------------------------ 1.0.4: a balloon
+
+        /// <summary>It was moved from the shape `a` to `b` by swinging: what lies in it goes along, what flies does not.</summary>
+        public void Carry(ref FillCfg a, ref FillCfg b)
+        {
+            if (!Shape.Moves(ref a, ref b)) return;
+            Shape.MoveWall();
+            MoveWhirls();
+            for (int i = 0; i < Count; i++)
+            {
+                if (A[i].Jet == 1) continue;
+                A[i].P = Shape.Moved(A[i].P);
+                A[i].Safe = 0f;
+                // a strong swing may leave it a little outside
+                Inside(i, 0.3f * S);
+            }
+            for (int i = 0; i < ThN; i++) { Th[i].A = Shape.Moved(Th[i].A); Th[i].B = Shape.Moved(Th[i].B); }
+        }
+
+        private void Inside(int i, float least)
+        {
+            float d; Vector2 n, at;
+            int k = Shape.Nearest(A[i].P, -1, out d, out n, out at);
+            if (d < least && k != FillShape.N - 1) { A[i].P = at + n * (0.5f * S); A[i].Hint = (short)k; A[i].Safe = 0f; }
+        }
+
+        private void AllInside(int from, int to) { for (int i = from; i < to; i++) if (A[i].Jet != 1) Inside(i, 0f); }
+        private System.Action<int, int> _inside;
+
+        private FillCfg _hollow;
+
+        /// <summary>Nothing in it, but its skin is to be seen.</summary>
+        public void Hollow(ref FillCfg c, float detail, float dt)
+        {
+            Count = AirN = ThN = 0; Given = false; Blocked = false;
+            Detail(ref c, detail);
+            Shape.Give(ref c, dt, 0f);
+            Shape.Press(dt, c.Bounce, c.Load);
+            Shape.Make(ref c, dt, 0f);
+            if (Depth > 0f) Map(ref c);
+            Now = c;
+            if (Seen == 0 || !c.Near(ref _hollow) || Shape.Fast > 1e-4f) { _hollow = c; Seen++; }
         }
 
         // ------------------------------------------------------------------ pumping
@@ -246,7 +290,10 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             _dt = dt;
             _since += dt;
             Shape.Give(ref c, dt, Goo);
+            Shape.Press(dt, c.Bounce, c.Load);
             Shape.Make(ref c, dt, Goo);
+            // something is pressed in faster than the goo gives way
+            if (Shape.Dented && Shape.Moving && Shape.Fast > 0.2f) ParallelFor.Run(Count, _inside ?? (_inside = AllInside), 64);
             Wetness();
             // how many still move: a few that quiver do not count
             int fast = 0, slow = 0;
@@ -284,6 +331,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         {
             bool was = Resting;
             Resting = false;
+            if (Shape.Stirs()) { _still = 0; return false; }
             if (_still < 40 || _since < 4f || !c.Near(ref Now)) { if (was) _still = 0; return false; }
             for (int i = 0; i < Count; i++) if (A[i].Vanish > 0f || A[i].Jet != 0) { _still = 0; return false; }
             Resting = true;
@@ -542,6 +590,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                     if (A[i].Jet == 1) continue;
                     float x = px[i], y = py[i];
                     int cx = (int)((x - g0x) * inv), cy = (int)((y - g0y) * inv), n = 0, o = i * Nb;
+                    // one that was thrown out of the grid looks from its edge
+                    cx = cx < 0 ? 0 : cx < _gx ? cx : _gx - 1; cy = cy < 0 ? 0 : cy < _gy ? cy : _gy - 1;
                     int x0 = cx > 0 ? cx - 1 : 0, x1 = cx + 1 < _gx ? cx + 1 : _gx - 1, y1 = cy + 1 < _gy ? cy + 1 : _gy - 1;
                     for (int r = cy > 0 ? cy - 1 : 0; r <= y1; r++)
                     {

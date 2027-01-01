@@ -512,9 +512,12 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                     min = Vector3.Min(min, Emitters[i].Src.Pos - Vector3.one * 0.05f);
                     max = Vector3.Max(max, Emitters[i].Src.Pos + Vector3.one * 0.05f);
                 }
+            // 1.0.4: a balloon that is dented by what it touches
+            bool felt = false;
+            foreach (var e in Emitters) if (e.Src.Ok && e.Fill.Feels) { e.Fill.Extent(ref min, ref max); any = felt = true; }
             // no goo, and none leaving a source this frame: the meshes near a source keep their shapes ready but are not
             // posed (that is most of what a character costs); the first goo finds them posed in the next frame's pass
-            bool goo = Strands.Alive > 0 || Pools.Alive > 0 || Rain.Any || Foam.Any;
+            bool goo = Strands.Alive > 0 || Pools.Alive > 0 || Rain.Any || Foam.Any || felt;
             for (int i = 0; i < Emitters.Count && !goo; i++) goo = Emitters[i].Busy;
             // a puddle stirred by bodies needs their shapes where it is, goo or not; without goo only their points
             SkinMesh.Loose = !goo;
@@ -638,7 +641,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 // rain's drops, splashes and wet patches go at once (they are not kept by Undo)
                 Rain.Clear(); Foam.Clear();
                 // each source's goo fades as that source says; goo without a source as the scene says
-                foreach (var e in Emitters) e.Fill.Clear(e.ClearFade);
+                foreach (var e in Emitters) e.Fill.Clear(e.ClearFade, true);
                 bool same = true;
                 foreach (var e in Emitters) same &= Mathf.Abs(e.ClearFade - ClearFade) < 1e-4f;
                 if (same && ClearFade > 0.01f)
@@ -666,7 +669,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         /// <summary>The goo of one emitter (-1: goo without one) goes, at once or fading over `fade` seconds.</summary>
         private void ClearOf(int em, float fade, bool keepPaint)
         {
-            if (em >= 0) { Rain.ClearEmitter(em); Foam.ClearEmitter(em); Emitters[em].Fill.Clear(fade); }
+            if (em >= 0) { Rain.ClearEmitter(em); Foam.ClearEmitter(em); Emitters[em].Fill.Clear(fade, true); }
             if (fade > 0.01f)
             {
                 Strands.StartFade(em < 0 ? -2 : em, 1f / fade, keepPaint);
@@ -812,7 +815,15 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         /// </summary>
         private void OnCull(Camera cam)
         {
-            if (Mirrored(cam)) { if (GoesInMirror(cam)) Draw.MirrorBegin(cam); return; }
+            if (Mirrored(cam)) { if (GoesInMirror(cam)) Draw.MirrorBegin(cam, true); return; }
+            if (OnItem(cam))
+            {
+                if (!GoesInScreen(cam)) return;
+                // it draws before the studio camera, for which bones may still be moved: that one gets its own late pass
+                if (_late && !BubbleBridge.WillSolve) { LatePass(); _late = true; }
+                if (Draw.InView(cam, BubbleDraw)) Draw.MirrorBegin(cam, false);
+                return;
+            }
             if (!_late || !Draw.Draws(cam)) return;
             // BubbleBody still reshapes the skin in this culling: what lies on it goes after that (OnBubble)
             if (BubbleBridge.WillSolve) { LateWaits++; return; }
@@ -890,7 +901,35 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         }
 
         /// <summary>There is goo, bubbles or water to be drawn in it, and it shows what is on the goo's layer.</summary>
-        private bool GoesInMirror(Camera cam) => GooPlugin.InMirrors.Value && Draw.Ok && (cam.cullingMask & (1 << 10)) != 0 && (Draw.Count > 0 || AnyFill || BubbleDraw.Any || Puddles.List.Count > 0);
+        private bool GoesInMirror(Camera cam)
+        {
+            if (!GooPlugin.InMirrors.Value || !Draw.Ok || (cam.cullingMask & (1 << 10)) == 0) return false;
+            _othersSeen = Time.frameCount;
+            return Draw.Count > 0 || AnyFill || BubbleDraw.Any || Puddles.List.Count > 0;
+        }
+
+        // Goo out of the studio camera's view is left out on screen: not while a mirror or an item's camera looks as well
+        private int _othersSeen = -100, _screensSeen = -100;
+
+        private bool GoesInScreen(Camera cam)
+        {
+            if (!GooPlugin.InScreens.Value || !Draw.Ok || (cam.cullingMask & (1 << 10)) == 0) return false;
+            _othersSeen = _screensSeen = Time.frameCount;
+            return Draw.Count > 0 || AnyFill || BubbleDraw.Any;
+        }
+
+        private readonly Dictionary<int, bool> _onItem = new Dictionary<int, bool>();
+        private int _onItemAt = -1;
+
+        /// <summary>1.0.3: a camera that belongs to an object in the scene and draws a picture (camera and monitor items).</summary>
+        private bool OnItem(Camera cam)
+        {
+            if (cam.targetTexture == null || cam == _cam) return false;
+            if (_onItemAt != ObjectsVersion) { _onItemAt = ObjectsVersion; _onItem.Clear(); }
+            bool yes; int id = cam.GetInstanceID();
+            if (!_onItem.TryGetValue(id, out yes)) _onItem[id] = yes = cam.transform.root.name == "CommonSpace";
+            return yes;
+        }
 
         private void OnPost(Camera cam) { Draw.MirrorEnd(cam); }
 
@@ -1016,7 +1055,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             Strands.FollowHeld();
             Pools.FollowSkin(Strands.Skin);
             pt = Prof.Lap(Prof.FollowFirst, pt);
-            if (steps > 0) foreach (var e in Emitters) if (e.Fill.Sim != null) e.Fill.Frame(steps * StrandSolver.Step, _cam);
+            if (steps > 0) foreach (var e in Emitters) if (e.Fill.Sim != null || e.Fill.Skin) e.Fill.Frame(steps * StrandSolver.Step, _cam);
             int done = 0;
             for (int s = 0; s < steps; s++)
             {
@@ -1520,7 +1559,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             foreach (var e in Emitters)
             {
                 var f = e.Fill;
-                if (!f.Any && f.Drawn == null) continue;
+                if (f.Skin && !more && Rec.Playing(this) && !f.InFrame) f.Alone(_cam);
+                if (!f.Shown && f.Drawn == null) continue;
                 if (f.Drawn == null) f.Drawn = new FillDraw();
                 long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
                 f.Drawn.Take(f, weight, more);
@@ -1590,7 +1630,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             if (_cam != null)
             {
                 eye = _cam.transform.position; look = _cam.transform.forward;
-                if (!Capturing) pxWorld = Mathf.Tan(_cam.fieldOfView * 0.5f * Mathf.Deg2Rad) / Mathf.Max(200f, Screen.height);
+                if (!Capturing && Time.frameCount - _screensSeen > 5) pxWorld = Mathf.Tan(_cam.fieldOfView * 0.5f * Mathf.Deg2Rad) / Mathf.Max(200f, Screen.height);
             }
             var s = new Splat();
             // the strings: worked out by several threads, each into a list of its own
@@ -1598,7 +1638,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             // more blobs allowed, more splats before long threads are drawn coarser; as before up to two full sources
             float many = Mathf.Max(1f, TotalCap() / 2400f);
             _tooMany = SplatCount > (_tooMany ? 15000f : 25000f) * many;
-            _cull = _cam != null && ScreenOnly;
+            _cull = _cam != null && ScreenOnly && Time.frameCount - _othersSeen > 5;
             if (_cull)
             {
 #if KKS

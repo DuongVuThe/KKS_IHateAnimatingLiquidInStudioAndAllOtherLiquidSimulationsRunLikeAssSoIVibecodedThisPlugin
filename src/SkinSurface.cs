@@ -667,6 +667,30 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             if (_smr != null) Shift += 0.02f;
         }
 
+        /// <summary>1.0.4: how far any place of it went since the last frame it was asked in, by some of its points; much, when that is not known.</summary>
+        public float Gone()
+        {
+            int now = Time.frameCount;
+            if (_goneAt == now) return _gone;
+            bool known = _goneAt >= now - 2 && _goneOf == _shape;
+            _goneAt = now; _goneOf = _shape;
+            var v = _shape.V;
+            int n = Mathf.Min(64, v.Length);
+            float most = 0f;
+            for (int k = 0; k < n; k++)
+            {
+                Vector3 p = ToWorld(v[(int)((long)k * v.Length / n)]);
+                most = Mathf.Max(most, (p - _goneV[k]).sqrMagnitude);
+                _goneV[k] = p;
+            }
+            most = Mathf.Sqrt(most);
+            return _gone = known ? (most < 1e-5f ? 0f : 1.25f * most + 0.0005f) : 0.03f;
+        }
+        private int _goneAt = -9;
+        private float _gone;
+        private ColliderShape _goneOf;
+        private readonly Vector3[] _goneV = new Vector3[64];
+
         public Vector3 WasLocal(Vector3 p) => _wasInv * (p - _wasPos);
 
         /// <summary>
@@ -1660,6 +1684,21 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         public bool Closest(Vector3 p, float reach, float deep, out GooHit hit) => Closest(p, reach, deep, out hit, -1);
 
         public bool Closest(Vector3 p, float reach, float deep, out GooHit hit, int em) => Nearest(p, reach, deep, out hit, em, false);
+
+        /// <summary>1.0.4: how far any surface of `em` near this box went since the last frame.</summary>
+        public float Went(Vector3 min, Vector3 max, int em)
+        {
+            float most = 0f;
+            for (int i = 0; i < _n; i++)
+            {
+                var s = _ready[i];
+                if (!Uses(s, em)) continue;
+                float g = s.Gone(), pad = g + 0.05f;
+                if (g <= most || max.x < s.BMin.x - pad || max.y < s.BMin.y - pad || max.z < s.BMin.z - pad || min.x > s.BMax.x + pad || min.y > s.BMax.y + pad || min.z > s.BMax.z + pad) continue;
+                most = g;
+            }
+            return most;
+        }
 
         /// <summary>`within`: also from well inside something that is outside only (what lies on it already).</summary>
         public bool Nearest(Vector3 p, float reach, float deep, out GooHit hit, int em, bool within)

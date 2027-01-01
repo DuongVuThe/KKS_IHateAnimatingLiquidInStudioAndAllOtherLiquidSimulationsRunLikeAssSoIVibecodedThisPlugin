@@ -8,7 +8,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
     internal sealed partial class FillSim
     {
         /// <summary>Nothing in it, before the next frame of a recording is shown.</summary>
-        public void Empty() { Count = AirN = ThN = 0; Given = false; Seen++; }
+        public void Empty() { _whN = 0; Count = AirN = ThN = 0; Given = false; Seen++; }
 
         private static void W(BinaryWriter w, Vector2 v) { w.Write(v.x); w.Write(v.y); }
         private static Vector2 V2(BinaryReader r) { float x = r.ReadSingle(); return new Vector2(x, r.ReadSingle()); }
@@ -108,6 +108,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         /// <summary>Only what is to be seen: goo on the wall, what is in the air as it was drawn, and how the back wall leans.</summary>
         public void WriteFrameDeep(BinaryWriter w)
         {
+            if (Tips) { w.Write(_mof.Tip); w.Write(_mof.Neck); w.Write(_mof.Drawn); WriteWhirlFrame(w); }
             Airs();
             FillCfg c = _mof;
             w.Write(Each); w.Write(Depth); w.Write(Shape.Gap); w.Write(_mswell);
@@ -131,18 +132,23 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             WriteAir(w);
         }
 
-        public void ReadFrameDeep(BinaryReader r)
+        /// <summary>1.0.4: it has tipped over at its neck; such ones are kept apart in a frame.</summary>
+        public bool Tips => _mof.Tip != 0f || _mof.Drawn != 0f || _whN > 0;
+
+        public void ReadFrameDeep(BinaryReader r, bool tips = false)
         {
+            float tip = tips ? r.ReadSingle() : 0f, neck = tips ? r.ReadSingle() : 0f, drawn = tips ? r.ReadSingle() : 0f;
+            if (tips) ReadWhirlFrame(r); else _whN = 0;
             float each = r.ReadSingle(), depth = r.ReadSingle();
             if (Mathf.Abs(each - Each) > 1e-12f || Depth <= 0f) { Depth = depth; Sized(each); }
             Depth = depth;
             float gap = r.ReadSingle(), swell = r.ReadSingle();
-            var c = new FillCfg { Length = r.ReadSingle(), W0 = r.ReadSingle(), W1 = r.ReadSingle(), W2 = r.ReadSingle(), W3 = r.ReadSingle(), W4 = r.ReadSingle(), Bend = r.ReadSingle(), Hang = r.ReadSingle(), Round = r.ReadSingle() };
+            var c = new FillCfg { Length = r.ReadSingle(), W0 = r.ReadSingle(), W1 = r.ReadSingle(), W2 = r.ReadSingle(), W3 = r.ReadSingle(), W4 = r.ReadSingle(), Bend = r.ReadSingle(), Hang = r.ReadSingle(), Round = r.ReadSingle(), Tip = tip, Neck = neck, Drawn = drawn };
             Vector2 mlo = V2(r), mhi = V2(r);
-            Shape.Swell = Mathf.Max(0f, swell);
+            Shape.Swell = Mathf.Max(0f, swell); Shape.Puff = 0f; Shape.Dented = Shape.Touching = false;
             Shape.Make(ref c, 0f, 0f);
-            if (_mswell != Shape.Swell || _mdepth != Depth || _mlo != mlo || _mhi != mhi || c.Length != _mof.Length || c.W0 != _mof.W0 || c.W1 != _mof.W1 || c.W2 != _mof.W2 || c.W3 != _mof.W3 || c.W4 != _mof.W4
-                || c.Bend != _mof.Bend || c.Hang != _mof.Hang || c.Round != _mof.Round) Map(ref c, mlo, mhi);
+            if (_mswell != Shape.Grow || _mdepth != Depth || _mlo != mlo || _mhi != mhi || c.Length != _mof.Length || c.W0 != _mof.W0 || c.W1 != _mof.W1 || c.W2 != _mof.W2 || c.W3 != _mof.W3 || c.W4 != _mof.W4
+                || c.Bend != _mof.Bend || c.Tip != _mof.Tip || c.Neck != _mof.Neck || c.Hang != _mof.Hang || c.Drawn != _mof.Drawn || c.Round != _mof.Round) Map(ref c, mlo, mhi);
             for (int i = 0; i < FillShape.N; i++) Shape.P[i] = V2(r);
             Shape.Given();
             Shape.Gap = gap;

@@ -28,7 +28,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         /// <summary>How light goo is on average further around each blob: bands of light and dark stay about that wide.</summary>
         private void Far()
         {
-            float k = 1f / (BG * S);
+            float k = 1f / ((_swirls ? BG2 : BG) * S);
             Vector2 lo = Shape.Min;
             int w = (int)((Shape.Max.x - lo.x) * k) + 4, h = (int)((Shape.Max.y - lo.y) * k) + 4;
             if (_ft.Length < w * h) { _ft = new float[w * h]; _fw = new float[w * h]; }
@@ -67,8 +67,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         /// <summary>Works it out anew when the shape has changed.</summary>
         private void Map(ref FillCfg c)
         {
-            if (_mdepth == Depth && _mswell == Shape.Swell && c.Length == _mof.Length && c.W0 == _mof.W0 && c.W1 == _mof.W1 && c.W2 == _mof.W2 && c.W3 == _mof.W3 && c.W4 == _mof.W4
-                && c.Bend == _mof.Bend && c.Hang == _mof.Hang && c.Round == _mof.Round) return;
+            if (_mdepth == Depth && _mswell == Shape.Grow && c.Length == _mof.Length && c.W0 == _mof.W0 && c.W1 == _mof.W1 && c.W2 == _mof.W2 && c.W3 == _mof.W3 && c.W4 == _mof.W4
+                && c.Bend == _mof.Bend && c.Tip == _mof.Tip && c.Neck == _mof.Neck && c.Hang == _mof.Hang && c.Drawn == _mof.Drawn && c.Round == _mof.Round) return;
             Map(ref c, Shape.Min, Shape.Max);
         }
 
@@ -77,7 +77,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
 
         private void Map(ref FillCfg c, Vector2 lo, Vector2 hi)
         {
-            _mof = c; _mswell = Shape.Swell; _mdepth = Depth; _mlo = lo; _mhi = hi;
+            _mof = c; _mswell = Shape.Grow; _mdepth = Depth; _mlo = lo; _mhi = hi;
             float big = Mathf.Max(hi.x - lo.x, hi.y - lo.y), cell = big / 44f;
             _m0 = lo - new Vector2(1.5f * cell, 1.5f * cell);
             _mw = Mathf.CeilToInt((hi.x - lo.x) / cell) + 4; _mh = Mathf.CeilToInt((hi.y - lo.y) / cell) + 4;
@@ -134,6 +134,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         private void PumpDeep(ref FillCfg c, int n, float area, float wide, float dt)
         {
             Map(ref c);
+            Stirred(Mathf.Clamp01(0.25f + 0.65f * Fast));
             float speed = Mathf.Max(0.05f, c.Speed) * Fast, rag = c.Ragged, full = Mathf.Clamp(wide / S * (1f + 0.9f * Head * Mathf.Min(1f, rag)), 0.1f, 4f);
             wide = Mathf.Min(wide, Mathf.Max(S, 0.9f * c.W0));
             // each surge flies straight, to a place a little off the last one's
@@ -142,11 +143,12 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             float aim = Mathf.Clamp01(c.Aim), up = Mathf.Lerp(0.97f, 0.35f, aim) * c.Length, back = Mathf.Lerp(0.35f, 1f, aim) * _deepest;
             // through a narrow neck without touching it
             float z0 = 0.3f * Depth * Shape.Back(new Vector2(0f, 0.01f * c.Length)), steep = back / Mathf.Max(0.001f, up), free = 9f;
-            if (Mathf.Abs(c.Bend) < 60f)
+            bool upright = Mathf.Abs(c.Bend) + Mathf.Abs(c.Tip) < 60f;
+            if (upright)
                 for (int k = 1; k < 16; k++)
                 {
                     float y = up * k / 16f, d, room; Vector2 s;
-                    At(new Vector2(0.5f * y * y / c.Length * c.Bend * Mathf.Deg2Rad, y), out d, out s, out room);
+                    At(new Vector2(c.Tip != 0f ? Shape.Middle(y).x : 0.5f * y * y / c.Length * c.Bend * Mathf.Deg2Rad, y), out d, out s, out room);
                     free = Mathf.Min(free, Mathf.Max(0f, 0.85f * d - z0) / y);
                 }
             steep = Mathf.Min(steep, free);
@@ -167,7 +169,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 if (drop) { sway += (Rnd() < 0.5f ? -1f : 1f) * (0.09f + 0.14f * Rnd()); pace *= 0.7f + 0.2f * Rnd(); }
                 if (calm < 1f) sway = Mathf.Clamp(sway * calm, -side, side) / calm;
                 float down = steep + nod * calm, z1 = z0;
-                if (calm < 1f && Mathf.Abs(c.Bend) < 60f)
+                if (calm < 1f && upright)
                 {
                     // a narrow shape: each part of the jet keeps clear of the wall that is behind it on its way
                     z1 = Mathf.Min(z0, 0.3f * Depth * Shape.Back(new Vector2(x, 0.01f * c.Length)));
@@ -175,7 +177,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                     for (int q = 1; q < 16; q++)
                     {
                         float y = up * q / 16f, d, room; Vector2 s;
-                        At(new Vector2(x + sway * calm * y + 0.5f * y * y / c.Length * c.Bend * Mathf.Deg2Rad, y), out d, out s, out room);
+                        At(new Vector2(x + sway * calm * y + (c.Tip != 0f ? Shape.Middle(y).x : 0.5f * y * y / c.Length * c.Bend * Mathf.Deg2Rad), y), out d, out s, out room);
                         clear = Mathf.Min(clear, (0.8f * d - z1) / y);
                     }
                     down = Mathf.Min(down, clear);
@@ -248,6 +250,10 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 _rho = new float[n]; _near = new float[n]; _move = new Vector2[n]; _sorted = new Dot[n]; _cell = new int[n]; _nb = new int[n * Nd]; _nbn = new int[n];
                 _px = new float[n]; _py = new float[n]; _wx = new float[n]; _wy = new float[n]; _nq = new float[n * Nd]; _nx = new float[n * Nd]; _ny = new float[n * Nd]; _load = new float[n]; _tn = new float[n]; _far = new float[n];
             }
+            if (Shape.Dented && Shape.Moving) Stirred(Mathf.Min(1f, 4f * Shape.Fast / Mathf.Max(0.01f, c.Length)) * 0.8f);
+            Whirling(ref c, dt);
+            // goo that is stirred runs easier: it closes up again
+            if (_swirls) _lets = Mathf.Max(_lets, BL2 * Mathf.Clamp01(12f * _zeal * c.Swirl) * Mathf.Min(1f, 0.25f + _runs));
             Far();
             for (int s = 0; s < subs; s++) { Clock += h; SubDeep(h); }
             Threads(dt);
@@ -285,6 +291,12 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             {
                 ref Dot a = ref A[i];
                 a.Age += h;
+                if (_swirls && a.Jet == 0)
+                {
+                    // whirls carry it along; that is no speed of its own
+                    Vector2 u = Swirl(a.P + 0.5f * h * Swirl(a.P)) * h;
+                    a.P += u; a.Safe -= Mathf.Abs(u.x) + Mathf.Abs(u.y);
+                }
                 a.O = a.P;
                 float d, room; Vector2 n, at, s;
                 if (a.Jet == 1)
@@ -360,7 +372,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
 
         private float _round;
         private const int Arms = 5;
-        internal static float BA = 0.55f, BE = 3f, BR = 70f, BW = 0.05f, BU = 0.5f, BI = 40f, BM1 = 0.13f, BZ = 30f, BC2 = 8f, BO = 0f, BS2 = 6f, BS3 = 0.05f, BS4 = 2.4f, BS5 = 9f, BF1 = 1f, BZ2 = 1f, BD2 = 3f;
+        internal static float BA = 0.55f, BE = 3f, BR = 70f, BW = 0.05f, BU = 0.5f, BI = 40f, BM1 = 0.13f, BZ = 30f, BC2 = 8f, BO = 0f, BS2 = 6f, BS3 = 0.05f, BS4 = 2.4f, BS5 = 9f, BF1 = 1f, BZ2 = 1f, BD2 = 3f, BY2 = 0.35f, BS6 = 0.006f, BS7 = 1f, BG2 = 3f, BL2 = 1f;
 
         private static float Noise(float at)
         {
@@ -434,6 +446,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                     if (A[i].Jet == 1) continue;
                     float x = px[i], y = py[i];
                     int cx = (int)((x - g0x) * inv), cy = (int)((y - g0y) * inv), n = 0, o = i * Nd;
+                    // one that was thrown out of the grid looks from its edge
+                    cx = cx < 0 ? 0 : cx < _gx ? cx : _gx - 1; cy = cy < 0 ? 0 : cy < _gy ? cy : _gy - 1;
                     int x0 = cx > 0 ? cx - 1 : 0, x1 = cx + 1 < _gx ? cx + 1 : _gx - 1, y1 = cy + 1 < _gy ? cy + 1 : _gy - 1;
                     for (int r = cy > 0 ? cy - 1 : 0; r <= y1; r++)
                     {
@@ -565,9 +579,13 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 float sp0 = v.sqrMagnitude, slow = 1f / (1f + BJ * sp0);
                 if (w > 0f) { float s = Mathf.Min(0.9f, share * (1f + BH * slow)) * w / (w + 0.8f); v.x += (wx / w * inv - v.x) * s; v.y += (wy / w * inv - v.y) * s; }
                 // light and dark goo part into bands while it is fresh, which the flow then draws out and curls
-                if (w > 0f && a.Age < BP)
+                Vector2 swirl = _swirls ? Swirl(a.P) : Vector2.zero;
+                float fresh = a.Age < BP ? Mathf.Min(1f, 2f - 2f * a.Age / BP) : 0f;
+                // and while it is stirred: they would be mixed until nothing is to be seen of them
+                if (_swirls) fresh = Mathf.Max(fresh, BY2 * Mathf.Min(1f, _zeal * Now.Swirl));
+                if (w > 0f && fresh > 0f)
                 {
-                    float t = a.Tone, on = Mathf.Min(1f, 2f - 2f * a.Age / BP) * h;
+                    float t = a.Tone, on = fresh * h;
                     a.Tone = Mathf.Clamp01(t + on * (BM * (tone / wt - t) + BB * (tone / wt - _far[i])));
                 }
                 Vector2 wall = a.Hint >= 0 && a.D < 3f * S ? Shape.V[a.Hint] * Mathf.Clamp01(1f - a.D / (3f * S)) : Vector2.zero, rel = v - wall;
@@ -589,12 +607,13 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 v = rel + wall;
                 if (_tired > 0f) v *= 1f - _tired;
                 // which way it was drawn out
-                l = v.magnitude;
-                if (l > BS3)
+                Vector2 go = v + swirl;
+                l = go.magnitude;
+                if (l > (_swirls ? BS6 : BS3))
                 {
-                    Vector2 to2 = v / l;
+                    Vector2 to2 = go / l;
                     // not dead straight: streaks curl, some this way and some that
-                    float tu = BS4 * (Noise2(a.P.x / (BS5 * S) + 40f, a.P.y / (BS5 * S) + 40f) - 0.5f) * 2f, tc = 1f - 0.5f * tu * tu * (1f - tu * tu / 12f), ts = tu * (1f - tu * tu / 6f);
+                    float tu = (_swirls ? 1f - BS7 * swirl.magnitude / (swirl.magnitude + v.magnitude + 0.004f) : 1f) * BS4 * (Noise2(a.P.x / (BS5 * S) + 40f, a.P.y / (BS5 * S) + 40f) - 0.5f) * 2f, tc = 1f - 0.5f * tu * tu * (1f - tu * tu / 12f), ts = tu * (1f - tu * tu / 6f);
                     to2 = new Vector2(to2.x * tc - to2.y * ts, to2.x * ts + to2.y * tc);
                     if (Vector2.Dot(to2, a.Dir) < 0f) to2 = -to2;
                     a.Dir = Vector2.ClampMagnitude(a.Dir + (to2 - a.Dir) * (1f - Mathf.Exp(-l * h / (BS2 * S))), 1f);

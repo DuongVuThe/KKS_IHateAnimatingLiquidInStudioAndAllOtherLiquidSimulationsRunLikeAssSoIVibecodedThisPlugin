@@ -120,9 +120,10 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         public Shader FillShader;
         public List<Emitter> Fills;
 
-        private void RecordFills(CommandBuffer cb, Vector3 v, Color light)
+        /// <summary>`cam`: not the studio camera; the flat shapes turn to it.</summary>
+        private void RecordFills(CommandBuffer cb, Vector3 v, Color light, Camera cam = null)
         {
-            for (int i = 0; i < Fills.Count; i++) { var d = Fills[i].Fill.Drawn; if (d != null && d.Any) d.Record(cb, v, light); }
+            for (int i = 0; i < Fills.Count; i++) { var d = Fills[i].Fill.Drawn; if (d != null && d.Any) d.Record(cb, v, light, cam); }
         }
 
         public bool Load()
@@ -249,6 +250,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         public void Attach(Camera cam)
         {
             if (_sets.Count > 0) FreeSets(60);
+            // cameras that were about to look and never drew
+            for (int i = 0; i < _others.Count; i++) if (_others[i].Busy) End(_others[i]);
             if (cam != _cam)
             {
                 if (_cam != null && _cb != null) _cam.RemoveCommandBuffer(At, _cb);
@@ -420,51 +423,78 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         // ------------------------------------------------------------------ 0.21.0: mirrors
 
         private static readonly int MirrorId = Shader.PropertyToID("_GooMirror");
-        private CommandBuffer _cbMirror;
-        private Camera _mirror;
-        private DepthTextureMode _mirrorHad;
+        // 1.0.3: cameras of Studio items too. One of them may see a mirror, whose camera draws while it looks what it sees.
+        private sealed class Other { public Camera Cam; public CommandBuffer Cb; public DepthTextureMode Had; public bool Busy, Mirror; }
+        private readonly List<Other> _others = new List<Other>();
 
         /// <summary>For the tests: renders of mirrors goo was drawn in.</summary>
-        public int MirrorsDone;
+        public int MirrorsDone, ScreensDone;
 
-        /// <summary>A mirror's camera is about to look what it sees: it gets a depth texture and the goo's commands.</summary>
-        public void MirrorBegin(Camera cam)
+        /// <summary>A mirror's or an item's camera is about to look what it sees: it gets a depth texture and the goo's commands.</summary>
+        public void MirrorBegin(Camera cam, bool mirror)
         {
-            MirrorEnd(_mirror);
-            _mirror = cam;
-            _mirrorHad = cam.depthTextureMode;
-            cam.depthTextureMode = _mirrorHad | DepthTextureMode.Depth;
-            if (_cbMirror == null) _cbMirror = new CommandBuffer { name = GooPlugin.Name + " (mirror)" };
-            _cbMirror.Clear();
-            cam.AddCommandBuffer(At, _cbMirror);
+            MirrorEnd(cam);
+            Other o = null;
+            for (int i = 0; i < _others.Count && o == null; i++) if (!_others[i].Busy) o = _others[i];
+            if (o == null) _others.Add(o = new Other { Cb = new CommandBuffer { name = GooPlugin.Name + " (mirror)" } });
+            o.Cam = cam; o.Busy = true; o.Mirror = mirror;
+            o.Had = cam.depthTextureMode;
+            cam.depthTextureMode = o.Had | DepthTextureMode.Depth;
+            o.Cb.Clear();
+            cam.AddCommandBuffer(At, o.Cb);
+        }
+
+        /// <summary>There is goo where this camera looks.</summary>
+        public bool InView(Camera cam, BubbleDraw bubbles)
+        {
+            Vector4 r;
+            if (Count > 0 && ScreenRect(cam, Splats, Count, out r)) return true;
+            if (Fills == null && !bubbles.Any) return false;
+            var planes = GeometryUtility.CalculateFrustumPlanes(cam);
+            if (Fills != null) for (int i = 0; i < Fills.Count; i++) { var d = Fills[i].Fill.Drawn; if (d != null && d.Any && GeometryUtility.TestPlanesAABB(planes, d.Box)) return true; }
+            return bubbles.InView(planes);
         }
 
         /// <summary>It is about to draw. Goo with a render queue is drawn last here: its image is the studio camera's.</summary>
         public void MirrorRecord(Camera cam, GooLook scene, BubbleDraw bubbles)
         {
-            if (cam == null || cam != _mirror) return;
-            Shader.SetGlobalFloat(MirrorId, 1f);
-            _cbMirror.Clear();
+            Other o = Of(cam);
+            if (o == null) return;
+            Shader.SetGlobalFloat(MirrorId, o.Mirror ? 1f : 0f);
+            var cb = o.Cb;
+            cb.Clear();
             if (!_ok) return;
             Vector3 v; Color light;
             LightFor(cam, out v, out light);
-            if (Fills != null) RecordFills(_cbMirror, v, light);
-            if (Count > 0) RecordGoo(cam, _cbMirror, scene, v, light);
-            if (bubbles.Any) bubbles.Record(_cbMirror, v, light);
-            MirrorsDone++;
+            if (Fills != null) RecordFills(cb, v, light, cam);
+            if (Count > 0) RecordGoo(cam, cb, scene, v, light);
+            if (bubbles.Any) bubbles.Record(cb, v, light);
+            if (o.Mirror) MirrorsDone++; else ScreensDone++;
         }
 
         /// <summary>It has drawn: all as it was.</summary>
         public void MirrorEnd(Camera cam)
         {
-            if (cam != _mirror) return;
-            Shader.SetGlobalFloat(MirrorId, 0f);
-            if (_mirror != null)
+            var o = Of(cam);
+            if (o != null) End(o);
+        }
+
+        private Other Of(Camera cam)
+        {
+            if (cam == null) return null;
+            for (int i = 0; i < _others.Count; i++) if (_others[i].Busy && _others[i].Cam == cam) return _others[i];
+            return null;
+        }
+
+        private static void End(Other o)
+        {
+            if (o.Mirror) Shader.SetGlobalFloat(MirrorId, 0f);
+            if (o.Cam != null)
             {
-                _mirror.RemoveCommandBuffer(At, _cbMirror);
-                _mirror.depthTextureMode = _mirrorHad;
+                o.Cam.RemoveCommandBuffer(At, o.Cb);
+                o.Cam.depthTextureMode = o.Had;
             }
-            _mirror = null;
+            o.Cam = null; o.Busy = false;
         }
 
         // 1.0.1: KK (Unity 5.6) never gives back what a command buffer borrows with GetTemporaryRT while a camera draws inside
@@ -472,6 +502,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         // Mirrors get images of their own, kept by size.
         private sealed class MirrorSet { public int W, H, Used; public readonly RenderTexture[] T = new RenderTexture[7]; }
         private readonly List<MirrorSet> _sets = new List<MirrorSet>();
+
+        private const int MostOther = 2048;
 
         private MirrorSet SetFor(int w, int h, bool gone)
         {
@@ -535,7 +567,13 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             }
             int w = Mathf.Max(16, Mathf.RoundToInt(cam.pixelWidth * res));
             int h = Mathf.Max(16, Mathf.RoundToInt(cam.pixelHeight * res));
-            LastW = w; LastH = h;
+            if (to == _cb) { LastW = w; LastH = h; }
+            else if (Mathf.Max(w, h) > MostOther)
+            {
+                // item cameras draw up to 7680 x 4320: the goo's images for that would take over a gigabyte
+                float less = MostOther / (float)Mathf.Max(w, h);
+                w = Mathf.Max(16, Mathf.RoundToInt(w * less)); h = Mathf.Max(16, Mathf.RoundToInt(h * less));
+            }
 
             if (!_split)
             {
@@ -620,7 +658,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             if (gone) GoneBatches++;
 
             int verts = count * 6;
-            if (to == _cbMirror) { InMirror(cb, field, composite, w, h, verts, gone); return; }
+            if (to != _cb && !placed) { InMirror(cb, field, composite, w, h, verts, gone); return; }
             for (int layer = 1; layer >= 0; layer--)
             {
                 int near = layer == 1 ? NearPool : NearStr, fid = layer == 1 ? FieldPool : FieldStr;
@@ -680,7 +718,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             if (placed) placer.Show(cam, rect, img, dep, Mathf.RoundToInt(k.Queue), depth);
         }
 
-        /// <summary>Batch1's drawing for a mirror: the same, into images of its own.</summary>
+        /// <summary>Batch1's drawing for a mirror or an item's camera: the same, into images of its own.</summary>
         private void InMirror(CommandBuffer cb, Material field, Material composite, int w, int h, int verts, bool gone)
         {
             var s = SetFor(w, h, gone).T;
@@ -765,7 +803,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         {
             if (_cam != null && _cb != null) _cam.RemoveCommandBuffer(At, _cb);
             if (_earlyCam != null && _cbEarly != null) _earlyCam.RemoveCommandBuffer(Early, _cbEarly);
-            MirrorEnd(_mirror);
+            foreach (var o in _others) { if (o.Busy) End(o); o.Cb.Release(); }
+            _others.Clear();
             FreeSets(-1);
             _cam = null; _earlyCam = null;
             _buffer?.Release();

@@ -9,6 +9,10 @@
 //   pass 3  the blobs into two textures of that plane: how thick goo lies on the wall, goo in the air, density * gone;
 //           and tone, when it came in, their weight, tone in the air
 //   pass 4  the plane in the scene, shaded in tones with folds
+// 1.0.4, a balloon's skin (BALLOON SKIN), on a piece of its own that knows how the skin bulges:
+//   pass 5  what is behind takes on its colour, as behind coloured film     (multiply)
+//   pass 6  its own colour, denser towards the outline, and the light on it
+//   pass 7  whirls in the goo, into a texture of the shape's plane: tone of their arms, how much of it is to be seen     (add)
 Shader "StringGoo/Fill"
 {
     SubShader
@@ -69,7 +73,7 @@ Shader "StringGoo/Fill"
         v2f vert(flat_in v)
         {
             v2f o;
-            float3 view = mul(UNITY_MATRIX_V, float4(v.vertex.xyz, 1)).xyz;
+            float3 view = mul(UNITY_MATRIX_V, mul(unity_ObjectToWorld, float4(v.vertex.xyz, 1))).xyz;
             o.pos = mul(UNITY_MATRIX_P, float4(view, 1));
             o.cut = GooCut(o.pos);
             o.uv = v.uv;
@@ -100,7 +104,7 @@ Shader "StringGoo/Fill"
             // texels in one pixel of a picture 960 high: widths and slopes are in those, as the goo's are
             float tpp = max(1e-3, 0.5 * (length(ddx(uv * _FillTexel.zw)) + length(ddy(uv * _FillTexel.zw)))) * _ScreenParams.y / 960;
             float4 f = tex2D(_FillTex, uv);
-            float wallAt = f.a, wallW = max(fwidth(wallAt), 1e-4);
+            float wallAt = f.a, wallW = clamp(fwidth(wallAt), 1e-4, 0.2);
             float vis = 1;
             if (_FillOver < 0.5)
             {
@@ -251,7 +255,7 @@ Shader "StringGoo/Fill"
         v2d vert_half(flat_in v)
         {
             v2d o;
-            float3 view = mul(UNITY_MATRIX_V, float4(v.vertex.xyz, 1)).xyz;
+            float3 view = mul(UNITY_MATRIX_V, mul(unity_ObjectToWorld, float4(v.vertex.xyz, 1))).xyz;
             o.pos = mul(UNITY_MATRIX_P, float4(view, 1));
             o.cut = GooCut(o.pos);
             o.uv = v.uv;
@@ -264,7 +268,25 @@ Shader "StringGoo/Fill"
         float Iso() { return 0.2 / 0.45 * _FillDeep.w; }
         float High(float d, float iso) { return sqrt(saturate((d - iso) / 0.55)) + 0.35 * clamp(d - iso - 0.55, 0, 2); }
         float4 Tx(float2 uv, float lod) { return tex2Dlod(_FillTex, float4(uv, 0, lod)); }
-        float2 Tone(float2 uv) { float4 t = tex2Dlod(_FillTone, float4(uv, 0, 0)); return t.rg / max(1e-5, t.b); }
+        float2 Own(float2 uv) { float4 t = tex2Dlod(_FillTone, float4(uv, 0, 0)); return t.rg / max(1e-5, t.b); }
+
+        // 1.0.4: whirls: two light arms and two dark ones, that wind inwards and are bent by the goo's own streaks
+        sampler2D _FillWhirl;
+        float _FillStir;
+        float2 Stir(float2 uv) { float2 w = tex2Dlod(_FillWhirl, float4(uv, 0, 0)).rg; return float2(w.r / max(1e-4, w.g), saturate(w.g) * _FillStir); }
+        float2 Tone(float2 uv) { float2 t = Own(uv), w = Stir(uv); t.x = lerp(t.x, w.x, 0.85 * w.y); return t; }
+
+        float4 frag_whirl(deep_out i) : SV_Target
+        {
+            float d = dot(i.uv, i.uv);
+            if (d >= 1)
+                discard;
+            float m = i.a.x * smoothstep(0, 0.5, 1 - d), own = Own(i.pos.xy * _FillTexel.xy).x;
+            float turn = atan2(i.uv.y, i.uv.x + 1e-6) - i.t.x + i.a.y * 1.15 * i.t.y * log(d + 0.015);
+            // not wound up yet: no sharp point in the middle, where all arms meet
+            float amp = lerp(smoothstep(0.0, 0.12, d), 1, smoothstep(0.35, 0.85, i.t.y));
+            return float4((0.5 + 0.5 * amp * sin(2 * turn + 3.4 * (own - 0.5))) * m, m, 0, 0);
+        }
 
         // four tones, soft or hard beside each other
         float3 Tones(float v, float3 base)
@@ -291,7 +313,7 @@ Shader "StringGoo/Fill"
             }
             float tpp = max(1e-3, 0.5 * (length(ddx(uv * _FillTexel.zw)) + length(ddy(uv * _FillTexel.zw)))) * _ScreenParams.y / 960;
             float4 f = Tx(uv, 0);
-            float wallW = max(fwidth(f.a), 1e-4), cut = 1 - smoothstep(0.5 - wallW, 0.5 + wallW, f.a);
+            float wallW = clamp(fwidth(f.a), 1e-4, 0.2), cut = 1 - smoothstep(0.5 - wallW, 0.5 + wallW, f.a);
             // a little smoother than the blobs are
             float2 e = px * 1.2;
             float d = 0.4 * f.r + 0.15 * (Tx(uv + float2(e.x, 0), 0).r + Tx(uv - float2(e.x, 0), 0).r + Tx(uv + float2(0, e.y), 0).r + Tx(uv - float2(0, e.y), 0).r);
@@ -318,10 +340,12 @@ Shader "StringGoo/Fill"
                 float2 gt = float2(tr.x - tl.x, tt.x - tb.x) / 3, gb = float2(tr.y - tl.y, tt.y - tb.y) / 3;
                 float2 sp = -(g1 * 2.2 + g2 * 7 + gt * 7 * folds) * unit - i.lean * 0.16;
                 float3 n = normalize(float3(sp.x * ax.xy + sp.y * ay.xy, 1));
-                float v = dot(n, L) - L.z + 0.56 + 0.5 * folds * (t0.x - 0.5);
+                float v = dot(n, L) - L.z + 0.56 + (0.5 + 0.35 * Stir(uv).y) * folds * (t0.x - 0.5);
                 // newer goo over older: a crease beside it
                 v -= 0.16 * folds * saturate(length(gb) * unit * 14 - 0.25);
                 col = Tones(v, base) * (1 - 0.1 * (1 - smoothstep(0, 0.12, d - iso)));
+                // whirls: the dark arms are deeper
+                col *= 1 - 0.2 * Stir(uv).y * min(folds, 1) * smoothstep(0.58, 0.3, t0.x) * float3(0.75, 1, 0.9);
                 // the jet in front of it
                 col *= 1 - 0.13 * smoothstep(0.02, 0.4, Tx(uv, 2.6).g) * (1 - fly);
             }
@@ -353,6 +377,92 @@ Shader "StringGoo/Fill"
             float there = 1 - saturate(f.b / max(1e-4, f.r + f.g));
             float a = saturate(alpha * cover * there * _GooFade * vis);
             return float4(col * a * (1 - _GooMask), a);
+        }
+
+        // ---------------------------------------------------------------- 1.0.4: the skin
+
+        float4 _Skin, _Skin2;       // its colour, how see-through; edge, shine, what is left of it when stretched
+
+        struct skin_in { float4 vertex : POSITION; float2 uv : TEXCOORD0; float2 uv2 : TEXCOORD1; float2 uv3 : TEXCOORD2; };
+        struct v2s { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; float4 screen : TEXCOORD1; float4 r : TEXCOORD2; float ends : TEXCOORD3; float cut : SV_ClipDistance0; };
+
+        v2s vert_skin(skin_in v)
+        {
+            v2s o;
+            float3 view = mul(UNITY_MATRIX_V, mul(unity_ObjectToWorld, float4(v.vertex.xyz, 1))).xyz;
+            o.pos = mul(UNITY_MATRIX_P, float4(view, 1));
+            o.cut = GooCut(o.pos);
+            o.uv = v.uv;
+            o.screen = ComputeScreenPos(o.pos);
+            o.r = float4(v.uv2.x, v.uv3, -view.z);
+            o.ends = v.uv2.y;
+            return o;
+        }
+
+        // how much of a pixel is skin; `n`: its lean in the plane, and towards the front
+        float SkinAt(v2s i, out float3 n, out float rim)
+        {
+            float w = tex2Dlod(_FillTex, float4(i.uv, 0, 0)).a, ww = clamp(fwidth(w), 1e-4, 0.2);
+            float there = (1 - smoothstep(0.5 - ww, 0.5 + ww, w)) * saturate(i.ends / max(fwidth(i.ends), 1e-5) + 0.5);
+            if (_FillOver < 0.5)
+            {
+                float2 at = i.screen.xy / i.screen.w;
+                float scene = GooEye(tex2Dlod(_CameraDepthTexture, float4(at, 0, 0)).r, at);
+                there *= saturate((scene + _FillBias - i.r.w) / max(1e-5, 0.5 * _FillBias));
+            }
+            // a wall pushed out of its round shape still has its edge at the outline
+            float e = saturate(w * 2), z = sqrt(max(i.r.x, 0));
+            n = float3(-i.r.yz, z);
+            n /= max(1e-4, length(n));
+            n.z = min(n.z, sqrt(saturate(1.02 - e * e)));
+            n = normalize(n);
+            rim = 1 - n.z;
+            return there;
+        }
+
+        // the way through it is longer where it is seen at a slant
+        float SkinWay(float3 n) { return lerp(1, min(1 / max(n.z, 0.14), 7), _Skin2.x); }
+
+        float4 frag_film(v2s i) : SV_Target
+        {
+            float3 n; float rim, there = SkinAt(i, n, rim);
+            if (there <= 0.002)
+                discard;
+            float k = lerp(1.5, 0.16, _Skin.a) * _Skin2.z * lerp(1, SkinWay(n), 0.6);
+            return float4(lerp(float3(1, 1, 1), pow(max(_Skin.rgb, 0.03), k), there * (1 - _GooMask)), 1);
+        }
+
+        float4 frag_skin(v2s i) : SV_Target
+        {
+            float3 n; float rim, there = SkinAt(i, n, rim);
+            if (there <= 0.002)
+                discard;
+            float3 ax = mul((float3x3)UNITY_MATRIX_V, _FillX.xyz), ay = mul((float3x3)UNITY_MATRIX_V, _FillY.xyz);
+            float3 nv = normalize(float3(n.x * ax.xy + n.y * ay.xy, max(n.z, 0.02)));
+            float3 L = normalize(_LightDirView.xyz);
+            L = normalize(float3(L.xy + float2(-0.55, 0.62) * saturate(1 - length(L.xy) / 0.8), max(0.5, L.z)));
+            float k = lerp(2.6, 0.13, sqrt(_Skin.a)) * _Skin2.z;
+            float a = _Skin.a <= 0.001 ? 1 : 1 - exp(-k * SkinWay(n));
+            float nl = saturate(dot(nv, L) * 0.5 + 0.5);
+            // deeper in colour where it is dense and turned away
+            float3 col = _Skin.rgb * lerp(1.08, 0.72, saturate(rim * 0.9 * _Skin2.x + 0.5 * (1 - nl)));
+            col = lerp(col, col * _Skin.rgb, 0.35 * saturate(rim * 1.2) * _Skin2.x);
+            float3 lit = lerp(float3(1, 1, 1), _SceneLight.rgb, _Light);
+            col *= lit;
+            float shine = _Skin2.y;
+            float3 h = normalize(L + float3(0, 0, 1));
+            float nh = saturate(dot(nv, h));
+            float spot = smoothstep(0.968, 0.994, nh) * 0.75 + pow(nh, 22) * 0.25;
+            // a small one below it, and light that comes through at the far side
+            float3 h2 = normalize(float3(-h.xy * 1.35 , h.z));
+            spot += 0.3 * smoothstep(0.985, 0.995, saturate(dot(nv, h2)));
+            float back = smoothstep(0.25, 0.75, rim) * (1 - smoothstep(0.86, 1, rim)) * saturate(dot(normalize(nv.xy + 1e-4), -normalize(L.xy + 1e-4))) * 0.35;
+            float s = saturate((spot + back) * shine);
+            float3 white = lerp(float3(1, 1, 1), _Skin.rgb, 0.12) * lit;
+            col = lerp(col * a, white, s);
+            a = a + s - a * s;
+            col = min(col, a * max(1, lit));
+            return float4(col * there * (1 - _GooMask), a * there);
         }
         ENDCG
 
@@ -396,6 +506,30 @@ Shader "StringGoo/Fill"
             CGPROGRAM
             #pragma vertex vert_half
             #pragma fragment frag_half
+            ENDCG
+        }
+        Pass
+        {
+            Blend DstColor Zero, Zero One
+            CGPROGRAM
+            #pragma vertex vert_skin
+            #pragma fragment frag_film
+            ENDCG
+        }
+        Pass
+        {
+            Blend One OneMinusSrcAlpha, One OneMinusSrcAlpha
+            CGPROGRAM
+            #pragma vertex vert_skin
+            #pragma fragment frag_skin
+            ENDCG
+        }
+        Pass
+        {
+            Blend One One
+            CGPROGRAM
+            #pragma vertex vert_deep
+            #pragma fragment frag_whirl
             ENDCG
         }
     }

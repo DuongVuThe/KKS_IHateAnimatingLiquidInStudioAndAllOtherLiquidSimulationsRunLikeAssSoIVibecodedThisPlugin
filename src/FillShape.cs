@@ -10,6 +10,10 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         public float Length, W0, W1, W2, W3, W4;    // full widths, from the opening to the far end
         public float Bend, Hang, Round;             // Round: how round the far end is, up to 1; at 2 all of it is, as a ball; Hang: how far the sides hang down, times the length
         public float Open, Stretch, Wobble;
+        public float Drawn;                         // 1.0.4: how much longer the weight has drawn its neck, as a part of its length without; Length has it in it
+        public float Swirl, Whirl, Keep;            // 1.0.4: whirls in the goo: how strong, how big, how much of them stays
+        public Vector2 Load;                        // 1.0.4: which way the goo in a balloon weighs, and how much
+        public float Tip, Neck, Bounce;             // 1.0.4: how far a balloon has tipped over, and which part of its length bends then; how long a dent swings
         // the goo
         public float Speed, Jet, First, Cling, Thick, Gravity;
         public float Surges, Ragged, Splash, Threads;  // 0.24.0: how uneven the jet is; how it bursts apart where it lands; threads and drips
@@ -23,7 +27,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         {
             const float e = 1e-5f;
             return Same(Length, o.Length, e) && Same(W0, o.W0, e) && Same(W1, o.W1, e) && Same(W2, o.W2, e) && Same(W3, o.W3, e) && Same(W4, o.W4, e)
-                && Same(Bend, o.Bend, 0.01f) && Same(Hang, o.Hang, 1e-4f) && Same(Round, o.Round, 1e-4f) && Same(Open, o.Open, 1e-4f) && Same(Stretch, o.Stretch, 1e-3f)
+                && Same(Bend, o.Bend, 0.01f) && Same(Tip, o.Tip, 0.01f) && Same(Neck, o.Neck, 1e-3f) && Same(Hang, o.Hang, 1e-4f) && Same(Drawn, o.Drawn, 1e-5f) && Same(Swirl, o.Swirl, 1e-3f) && Same(Whirl, o.Whirl, 1e-3f) && Same(Keep, o.Keep, 1e-3f) && Same(Round, o.Round, 1e-4f) && Same(Open, o.Open, 1e-4f) && Same(Stretch, o.Stretch, 1e-3f)
                 && Same(Thick, o.Thick, 1e-3f) && Same(Cling, o.Cling, 1e-3f) && Same(First, o.First, 1e-3f) && Same(Gravity, o.Gravity, 1e-3f) && Same(Layer, o.Layer, 1e-3f)
                 && (Down - o.Down).sqrMagnitude < 1e-5f && Push.sqrMagnitude < 0.0025f && Turn * Turn < 0.01f;
         }
@@ -36,7 +40,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             c.Length = Mathf.Lerp(a.Length, b.Length, t);
             c.W0 = Mathf.Lerp(a.W0, b.W0, t); c.W1 = Mathf.Lerp(a.W1, b.W1, t); c.W2 = Mathf.Lerp(a.W2, b.W2, t);
             c.W3 = Mathf.Lerp(a.W3, b.W3, t); c.W4 = Mathf.Lerp(a.W4, b.W4, t);
-            c.Bend = Mathf.Lerp(a.Bend, b.Bend, t); c.Hang = Mathf.Lerp(a.Hang, b.Hang, t); c.Round = Mathf.Lerp(a.Round, b.Round, t);
+            c.Bend = Mathf.Lerp(a.Bend, b.Bend, t); c.Tip = Mathf.Lerp(a.Tip, b.Tip, t); c.Neck = Mathf.Lerp(a.Neck, b.Neck, t); c.Hang = Mathf.Lerp(a.Hang, b.Hang, t); c.Drawn = Mathf.Lerp(a.Drawn, b.Drawn, t); c.Round = Mathf.Lerp(a.Round, b.Round, t);
             return c;
         }
     }
@@ -47,7 +51,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
     ///
     /// Each point can give way outwards (Stretch) and swings back (Wobble), and knows how thick the goo on it is.
     /// </summary>
-    internal sealed class FillShape
+    internal sealed partial class FillShape
     {
         public const int N = 112;                           // points
         public readonly Vector2[] P = new Vector2[N];       // where the wall is now
@@ -58,6 +62,9 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         public readonly float[] Hit = new float[N];         // how hard goo pushed it in this step
         public readonly float[] Wet = new float[N];         // goo on it, in layers of blobs
         public float Swell;                                 // all of it: as a part of its size
+        /// <summary>1.0.4: how much more it bulges because it is dented elsewhere.</summary>
+        public float Puff;
+        public float Grow => Swell + Puff;
         public float Area, Bare;                            // now, and as it is set (without Stretch)
         public float Gap;                                   // half the opening's hole
         public Vector2 Min, Max;
@@ -82,32 +89,68 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         private static float At(ref FillCfg c, int k) => 0.5f * (k == 0 ? c.W0 : k == 1 ? c.W1 : k == 2 ? c.W2 : k == 3 ? c.W3 : c.W4);
         private static float Slope(float l, float r) => l * r <= 0f ? 0f : 2f * l * r / (l + r);
 
+        // ------------------------------------------------------------------ 1.0.4: a neck drawn out by what hangs on it
+
+        private const float Body = 0.58f;                   // from here on it keeps its length and its width
+
+        /// <summary>From the shape as set to the drawn out one: how far along, and how much slimmer it is there.</summary>
+        private static float Draws(float drawn, float len, float y, out float slim)
+        {
+            slim = 1f;
+            if (drawn <= 0f) return y;
+            float u = y / (Body * len);
+            if (u <= 0f) return y;
+            if (u >= 1f) return y + drawn * len;
+            slim = 1f / Mathf.Sqrt(1f + drawn / Body * 6f * u * (1f - u));
+            return y + drawn * len * u * u * (3f - 2f * u);
+        }
+
+        /// <summary>The way back.</summary>
+        private static float Undraws(float drawn, float len, float y, out float slim)
+        {
+            slim = 1f;
+            if (drawn <= 0f || y <= 0f) return y;
+            if (y >= (Body + drawn) * len) return y - drawn * len;
+            float lo = 0f, hi = Body * len, at = y * Body / (Body + drawn), s;
+            for (int k = 0; k < 7; k++)
+            {
+                float e = Draws(drawn, len, at, out s) - y;
+                if (e > 0f) hi = at; else lo = at;
+                at -= e * s * s;
+                if (at <= lo || at >= hi) at = 0.5f * (lo + hi);
+            }
+            Draws(drawn, len, at, out slim);
+            return at;
+        }
+
         /// <summary>One point of the outline as it is set: s from 0 (right end of the opening) to 1 (its left end).</summary>
-        private static Vector2 Point(ref FillCfg c, float s, float widest, float cap)
+        private Vector2 Point(ref FillCfg c, float s, float widest, float cap)
         {
             float side = s < 0.5f ? 1f : -1f, u = s < 0.5f ? 2f * s : 2f - 2f * s;       // 0 at the opening, 1 at the far end
-            float x, y;
+            float x, y, len = c.Length / (1f + c.Drawn), slim;
             const float Straight = 0.62f;
             if (u < Straight)
             {
                 // closer together at the opening, where the wall may run off to the side
                 float t = u / Straight;
                 t = t * (0.45f + 0.55f * t);
-                y = t * (c.Length - cap);
+                y = t * (len - cap);
                 x = Width(ref c, t);
             }
             else
             {
                 float a = (u - Straight) / (1f - Straight) * 1.5707963f;
-                y = c.Length - cap + cap * Mathf.Sin(a);
+                y = len - cap + cap * Mathf.Sin(a);
                 x = Width(ref c, 1f) * Mathf.Cos(a);
             }
-            return Lay(ref c, x * side, y, widest);
+            y = Draws(c.Drawn, len, y, out slim);
+            return Lay(ref c, x * slim * side, y, widest);
         }
 
         /// <summary>A point of the shape standing straight, where the sides that hang and the bend put it.</summary>
-        private static Vector2 Lay(ref FillCfg c, float x, float y, float widest)
+        private Vector2 Lay(ref FillCfg c, float x, float y, float widest)
         {
+            if (c.Tip != 0f) return _line.Out(x, y);
             // the sides hang down, back towards the opening and past it
             float w = x / Mathf.Max(0.002f, widest);
             y -= c.Hang * c.Length * w * w;
@@ -153,19 +196,21 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             // the same way round the circle from point to point
             float from = Mathf.Acos(_low), a = from + (Mathf.PI - from) * u;
             float t = Mathf.Clamp01((_low - Mathf.Cos(a)) / (1f + _low));
-            return Lay(ref c, side * BallWidth(t), t * c.Length, widest);
+            float len = c.Length / (1f + c.Drawn), slim, y = Draws(c.Drawn, len, t * len, out slim);
+            return Lay(ref c, side * slim * BallWidth(t), y, widest);
         }
 
         /// <summary>The outline for these settings; `h` seconds since the last one (0: it is just there).</summary>
         public void Make(ref FillCfg c, float h, float goo)
         {
             c.Length = Mathf.Max(0.005f, c.Length);
-            if (!_drawn || c.Length != _of.Length || c.W0 != _of.W0 || c.W1 != _of.W1 || c.W2 != _of.W2 || c.W3 != _of.W3 || c.W4 != _of.W4 || c.Bend != _of.Bend || c.Hang != _of.Hang || c.Round != _of.Round) Draw(ref c);
+            if (!_drawn || c.Length != _of.Length || c.W0 != _of.W0 || c.W1 != _of.W1 || c.W2 != _of.W2 || c.W3 != _of.W3 || c.W4 != _of.W4 || c.Bend != _of.Bend || c.Tip != _of.Tip || c.Neck != _of.Neck || c.Hang != _of.Hang || c.Drawn != _of.Drawn || c.Round != _of.Round) Draw(ref c);
             Grown(ref c, h, goo);
         }
 
         private FillCfg _of;
         private bool _drawn;
+        public bool Drawn => _drawn;
         private readonly float[] _fx = new float[Fine + 1], _fy = new float[Fine + 1];
         /// <summary>The longest piece of it.</summary>
         private float _piece = 1f;
@@ -175,14 +220,11 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         {
             _of = c; _drawn = true;
             float widest = 0.5f * Mathf.Max(Mathf.Max(c.W1, c.W2), Mathf.Max(c.W3, c.W4));
-            float cap = Mathf.Min(0.45f * c.Length, 0.5f * c.W4 * (0.08f + 0.92f * Mathf.Clamp01(c.Round)));
-            for (int i = 0; i <= Fine; i++) { Vector2 q = Point(ref c, (float)i / Fine, widest, cap); _fx[i] = q.x; _fy[i] = q.y; }
+            float cap = Mathf.Min(0.45f * c.Length / (1f + c.Drawn), 0.5f * c.W4 * (0.08f + 0.92f * Mathf.Clamp01(c.Round)));
             _widest = widest;
-            for (int i = 0; i < Halves; i++)
-            {
-                float y = c.Length * i / (Halves - 1f), t = (y - (c.Length - cap)) / cap;
-                _half[i] = t <= 0f ? Width(ref c, y / (c.Length - cap)) : Width(ref c, 1f) * Mathf.Sqrt(Mathf.Max(0f, 1f - t * t));
-            }
+            Halfs(ref c, _half);
+            if (c.Tip != 0f) { System.Array.Copy(_half, _line.Half, Halves); _line.Make(ref c); }
+            for (int i = 0; i <= Fine; i++) { Vector2 q = Point(ref c, (float)i / Fine, widest, cap); _fx[i] = q.x; _fy[i] = q.y; }
             // no sharp corners anywhere, but the opening's ends stay
             fixed (float* fx = _fx, fy = _fy)
                 for (int pass = 0; pass < 40; pass++)
@@ -201,7 +243,6 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             {
                 Ball(ref c);
                 for (int i = 0; i <= Fine; i++) _fine[i] = Vector2.Lerp(_fine[i], BallPoint(ref c, (float)i / Fine, widest), ball);
-                for (int i = 0; i < Halves; i++) _half[i] = Mathf.Lerp(_half[i], BallWidth(i / (Halves - 1f)), ball);
             }
             _run[0] = 0f;
             for (int i = 1; i <= Fine; i++) _run[i] = _run[i - 1] + (_fine[i] - _fine[i - 1]).magnitude;
@@ -217,12 +258,36 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             Bare = Size(_rest);
         }
 
+        private readonly FillLine _line = new FillLine();
+
+        /// <summary>Half its width all along its length.</summary>
+        private void Halfs(ref FillCfg c, float[] half)
+        {
+            float len = c.Length / (1f + c.Drawn), slim, cap = Mathf.Min(0.45f * len, 0.5f * c.W4 * (0.08f + 0.92f * Mathf.Clamp01(c.Round))), ball = Mathf.Clamp01(c.Round - 1f);
+            for (int i = 0; i < Halves; i++)
+            {
+                float y = Undraws(c.Drawn, len, c.Length * i / (Halves - 1f), out slim), t = (y - (len - cap)) / cap;
+                half[i] = slim * (t <= 0f ? Width(ref c, y / (len - cap)) : Width(ref c, 1f) * Mathf.Sqrt(Mathf.Max(0f, 1f - t * t)));
+            }
+            if (ball <= 0f) return;
+            Ball(ref c);
+            for (int i = 0; i < Halves; i++) { float y = Undraws(c.Drawn, len, c.Length * i / (Halves - 1f), out slim); half[i] = Mathf.Lerp(half[i], slim * BallWidth(c.Drawn > 0f ? Mathf.Clamp01(y / len) : i / (Halves - 1f)), ball); }
+        }
+
+        /// <summary>Its middle, this far in along it.</summary>
+        public Vector2 Middle(float y)
+        {
+            if (_of.Tip != 0f) return _line.Out(0f, y);
+            return Lay(ref _of, 0f, y, _widest);
+        }
+
         private void Grown(ref FillCfg c, float h, float goo)
         {
             // never smaller than what is in it
             float need = goo * 1.04f, grow = Swell;
             if (need > Bare * (1f + grow) * (1f + grow)) grow = Mathf.Sqrt(need / Mathf.Max(1e-8f, Bare)) - 1f;
             Forced = grow > Swell + 0.002f;
+            grow += Puff;
             for (int i = 0; i < N; i++) _was[i] = P[i];
             for (int i = 0; i < N; i++)
             {
@@ -230,7 +295,13 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 float e = Mathf.Clamp01(Mathf.Min(i, N - 1 - i) / 8f);
                 e = e * e * (3f - 2f * e);
                 P[i] = _rest[i] * (1f + e * grow) - _rn[i] * (e * Out[i]);
+                if (!Dented) continue;
+                Whole[i] = P[i]; P[i] += Dent[i] * e;
+                // the whole of it swung on since its dents were worked out
+                float deep = Held[i] ? Vector2.Dot(On[i] - P[i], Off[i]) : 0f;
+                if (deep > 0f && e > 0.5f) { P[i] += Off[i] * deep; Dent[i] += Off[i] * (deep / e); }
             }
+            if (!Dented) System.Array.Copy(P, Whole, N);
             Normals(P, Nrm);
             Area = Size(P);
             Gap = 0.5f * c.W0 * Mathf.Clamp01(c.Open);
@@ -255,10 +326,11 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         /// </summary>
         public float Back(Vector2 p)
         {
-            float grow = 1f + Swell;
+            float grow = 1f + Grow;
             p /= grow;
             float x = p.x, y = p.y;
-            if (Mathf.Abs(_of.Bend) > 0.1f)
+            if (_of.Tip != 0f) { Vector2 q0 = _line.In(p); x = q0.x; y = q0.y - _of.Hang * _of.Length * (x / Mathf.Max(0.002f, _widest)) * (x / Mathf.Max(0.002f, _widest)); }
+            else if (Mathf.Abs(_of.Bend) > 0.1f)
             {
                 float r = _of.Length / (_of.Bend * Mathf.Deg2Rad), s = r < 0f ? -1f : 1f;
                 float dx = (r - p.x) * s, dy = p.y * s;
@@ -275,7 +347,75 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             return q > 0f ? grow * Mathf.Sqrt(q) : 0f;
         }
 
-        private const int Halves = 65;
+        // ------------------------------------------------------------------ 1.0.4: what lies in a balloon that swings goes along
+
+        private struct Way { public float R, Len, Hang, Wide, X, Y; public bool Bent; }
+        private Way _a, _b;
+        private readonly FillLine _la = new FillLine(), _lb = new FillLine();
+        private bool _tips;
+        private float _da, _db;
+
+        private static Way Ways(ref FillCfg c)
+        {
+            float widest = 0.5f * Mathf.Max(Mathf.Max(c.W1, c.W2), Mathf.Max(c.W3, c.W4));
+            bool bent = Mathf.Abs(c.Bend) > 0.1f;
+            return new Way { Bent = bent, R = bent ? c.Length / (c.Bend * Mathf.Deg2Rad) : 0f, Len = c.Length, Hang = c.Hang * c.Length, Wide = Mathf.Max(0.002f, widest) };
+        }
+
+        /// <summary>From here on `Moved` takes places from the shape `a` to the same places of `b`. False: it cannot be told.</summary>
+        public bool Moves(ref FillCfg a, ref FillCfg b)
+        {
+            if (Mathf.Abs(a.Bend) > 170f || Mathf.Abs(b.Bend) > 170f) return false;
+            _tips = a.Tip != 0f || b.Tip != 0f || a.Drawn != 0f || b.Drawn != 0f;
+            _da = a.Drawn; _db = b.Drawn;
+            if (_tips) { Halfs(ref a, _la.Half); _la.Make(ref a); Halfs(ref b, _lb.Half); _lb.Make(ref b); return true; }
+            _a = Ways(ref a); _b = Ways(ref b);
+            _b.X = b.W2 / Mathf.Max(1e-6f, a.W2); _b.Y = b.Length / Mathf.Max(1e-6f, a.Length);
+            return true;
+        }
+
+        public Vector2 Moved(Vector2 p)
+        {
+            float grow = 1f + Grow, x = p.x / grow, y = p.y / grow;
+            if (_tips)
+            {
+                Vector2 q = _la.In(new Vector2(x, y));
+                float t = q.y / _la.Len, to = t;
+                // the neck is drawn out, the body is not
+                if (_da != _db) { float s; to = Draws(_db, 1f, Undraws(_da, 1f, t * (1f + _da), out s), out s) / (1f + _db); }
+                q = _lb.Out(q.x * Mathf.Clamp((_lb.Wide(to) + 1e-4f) / (_la.Wide(t) + 1e-4f), 0.5f, 2f), to * _lb.Len);
+                return q * grow;
+            }
+            if (_a.Bent)
+            {
+                float r = _a.R, s = r < 0f ? -1f : 1f, dx = (r - x) * s, dy = y * s;
+                x = r - s * Mathf.Sqrt(dx * dx + dy * dy);
+                y = Mathf.Atan2(dy, dx) * r;
+            }
+            float w = x / _a.Wide;
+            y = (y + _a.Hang * w * w) * _b.Y;
+            x *= _b.X;
+            w = x / _b.Wide;
+            y -= _b.Hang * w * w;
+            if (_b.Bent)
+            {
+                float r = _b.R, a = y / r;
+                y = (r - x) * Mathf.Sin(a); x = r - (r - x) * Mathf.Cos(a);
+            }
+            return new Vector2(x * grow, y * grow);
+        }
+
+        /// <summary>The wall too: then it does not hit the goo that went along with it.</summary>
+        public void MoveWall()
+        {
+            for (int i = 0; i < N; i++)
+            {
+                float e = Mathf.Clamp01(Mathf.Min(i, N - 1 - i) / 8f);
+                P[i] = Vector2.Lerp(P[i], Moved(P[i]), e * e * (3f - 2f * e));
+            }
+        }
+
+        private const int Halves = FillLine.Halves;
         private readonly float[] _half = new float[Halves];     // half its width, from the opening to the far end
         private float _widest = 1f;
 
@@ -421,8 +561,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         /// <summary>Forgets how it swung.</summary>
         public void Rest()
         {
-            for (int i = 0; i < N; i++) Out[i] = OutV[i] = Hit[i] = Wet[i] = 0f;
-            Swell = 0f;
+            for (int i = 0; i < N; i++) { Out[i] = OutV[i] = Hit[i] = Wet[i] = 0f; Dent[i] = DentV[i] = Vector2.zero; Held[i] = false; }
+            Swell = Puff = Lies = 0f; Dented = false; Numb();
             _made = false;
         }
     }

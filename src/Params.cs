@@ -66,6 +66,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         SeaHigh, SeaLong, SeaDir, SeaMix, SeaSharp, SeaSmall, SeaSpeed, SeaWhite, SeaTrail, SeaLace, SeaBody, SeaClear, SeaShore, SeaBreak, SeaWash, SeaDry, SeaSlope,
         // the whole of a fill, bigger or smaller (1.0.0)
         FsSize,
+        // a see-through skin round a fill, and how it swings (1.0.4)
+        BsOn, BsR, BsG, BsB, BsSee, BsEdge, BsShine, BsThin, BsSwells, BsSag, BsWeight, BsPush, BsBounce, BsSpeed, BsFirm, BsFollow, BsBob, BsNeck, BsHit, BsSoft, BsDraw, FlSwirl, FlWhirl, FlKeep,
         Count
     }
 
@@ -344,6 +346,10 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             D(Pm.FlRag, fl, "Ragged", 1f, 0, 1.5f, "With Depth: how uneven the stream is: lumps and thin parts, cords beside each other, loose drops. 0 = smooth and even");
             D(Pm.FlSplash, fl, "Splash", 1f, 0, 2, "With Depth: how hard the stream bursts apart where it lands, and how many drops fly off. 0 = it spreads out softly");
             D(Pm.FlThreads, fl, "Threads", 1f, 0, 2, "With Depth: thin threads across the bare hollow and drips that hang from the goo. 0 = none");
+            // 1.0.4
+            D(Pm.FlSwirl, fl, "Swirl", 0f, 0, 2, "With Depth: whirls in the goo, beside each other and turning against each other. The pump, swinging and dents stir them up; Thickness says how fast they turn and how far they wind up. 0 = none");
+            D(Pm.FlWhirl, fl, "Swirl size", 0.5f, 0, 1, "0 = many small whirls, 1 = a few big ones");
+            D(Pm.FlKeep, fl, "Keeps swirling", 0.4f, 0, 1, "How much it goes on swirling by itself. 0 = it calms down soon after the last push, 1 = it never gets slower than half. Above 0 the goo never rests, which costs some speed");
             D(Pm.FlDetail, fl, "Detail", 1000, 300, 3000, "Blobs that would fill the whole shape: more = finer, slower. Counts from the next time it is empty");
             D(Pm.FsSize, fs, "Size", 1f, 0.1f, 5, "All of it bigger or smaller, the goo in it too, as if an item is scaled. 1 = as the sliders below say");
             D(Pm.FsLength, fs, "Length", 9.94f, 1, 40, "From the opening to the far end, cm");
@@ -362,6 +368,30 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             D(Pm.FsSlosh, fs, "Slosh", 1, 0, 3, "How much the goo is thrown about when the source moves or turns; 0 = not at all");
             D(Pm.FsFace, fs, "Turn to the camera", 1, 0, 1, "On: the flat side turns round the source's aim to face the camera. Off: it lies in the item's own plane", true);
             D(Pm.FsOver, fs, "Draw over everything", 1, 0, 1, "On: bodies and items in front of it do not hide it. Off: they do", true);
+
+            // 1.0.4
+            const string bs = "Balloon skin";
+            D(Pm.BsOn, bs, "Skin", 0, 0, 1, "A see-through skin round the shape, as a balloon's, over the goo in it. It is there while the balloon is empty, too", true);
+            D(Pm.BsR, bs, "Red", 1f, 0, 1, "");
+            D(Pm.BsG, bs, "Green", 0.45f, 0, 1, "");
+            D(Pm.BsB, bs, "Blue", 0.62f, 0, 1, "");
+            D(Pm.BsSee, bs, "See-through", 0.65f, 0, 1, "How clearly goo shows through. What is behind takes on the skin's colour. 0 = nothing to be seen of it, 1 = as clear as glass");
+            D(Pm.BsEdge, bs, "Edge", 0.6f, 0, 1, "How much denser the skin looks towards its outline");
+            D(Pm.BsShine, bs, "Shine", 0.6f, 0, 1, "Highlights on the skin. 0 = dull");
+            D(Pm.BsThin, bs, "Thins out", 0.4f, 0, 1, "How much paler and clearer the skin gets as it is stretched");
+            D(Pm.BsSwells, bs, "Swells", 1f, 1, 5, "How many times bigger it is when full: it starts as big as FILL SHAPE says and grows with the goo in it. The opening stays as wide as it is. 1 = stays the same");
+            D(Pm.BsWeight, bs, "Goo weight", 0f, 0, 1, "How heavy the goo in it is. The heavier and fuller, the further it hangs down, the longer its neck gets, the slower it swings, and the flatter and wider it lies on things. 0 = as if filled with air, 1 = very heavy. How fast goo runs down inside is Gravity in FILL");
+            D(Pm.BsSag, bs, "Sag", 0f, 0, 1, "How far its own weight pulls it down: it tips over at its neck. 0 = it stands stiff, 1 = it hangs straight down. It goes where the goo's gravity goes (Gravity direction)");
+            D(Pm.BsPush, bs, "Pump push", 0f, 0, 1.5f, "How hard each push of goo throws it forward: longer, slimmer and straighter for a moment");
+            D(Pm.BsBounce, bs, "Bounce", 0.6f, 0, 1, "How long it goes on swinging. 0 = it settles at once");
+            D(Pm.BsSpeed, bs, "Swing speed", 1f, 0.2f, 3, "Low = heavy and slow, high = light and quick");
+            D(Pm.BsFirm, bs, "Firm when full", 0.5f, 0, 1, "How much the pressure straightens and stiffens it as it fills");
+            D(Pm.BsFollow, bs, "Follows the item", 0f, 0, 1.5f, "How much it is thrown about when its item moves or turns. 0 = not at all");
+            D(Pm.BsBob, bs, "Bobs by itself", 0f, 0, 2, "Swings a little all the time while it is limp, and less the fuller it is. 0 = not at all");
+            D(Pm.BsNeck, bs, "Neck", 0.35f, 0.1f, 1, "Which part of its length bends when it sags and swings, from the opening on. Low = it tips over right at the opening and the body keeps its shape; 1 = it bends along its whole length");
+            D(Pm.BsDraw, bs, "Neck stretch", 0.5f, 0, 1.5f, "How much longer and slimmer the weight of the goo draws the neck (with Goo weight). 0 = it keeps its length");
+            D(Pm.BsHit, bs, "Collision", 0, 0, 1, "On: what is ticked for this goo on the Surfaces page, the floor and Plane Collider planes push dents into it, and it comes to lie on them. It is flat and faces the camera: things dent it where they cross that flat piece", true);
+            D(Pm.BsSoft, bs, "Softness", 0.5f, 0, 1, "With Collision: high = it is dented deeply and stays where it is; low = it is hardly dented and is pushed aside");
 
             // 0.25.0
             const string se = "Ocean", racing = " Better not keyed: while it changes, the waves race";
@@ -402,6 +432,14 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             Limit(0.05f, 30, Pm.FlSpeed);
             Limit(0, 4, Pm.FsStretch);
             Limit(0.01f, 100, Pm.FsSize);
+            Limit(0.1f, 50, Pm.BsSwells);
+            Limit(0, 3, Pm.BsSag, Pm.BsWeight);
+            Limit(0, 5, Pm.BsPush, Pm.BsFollow, Pm.BsBob);
+            Limit(0.05f, 6, Pm.BsSpeed);
+            Limit(0.08f, 1, Pm.BsNeck);
+            Limit(0, 1, Pm.BsSoft, Pm.FlKeep, Pm.FlWhirl);
+            Limit(0, 6, Pm.FlSwirl);
+            Limit(0, 4, Pm.BsDraw);
             Limit(0, 2, Pm.FsRound);
             Limit(-300, 300, Pm.FsBend);
             Limit(1, 500, Pm.Pulses);

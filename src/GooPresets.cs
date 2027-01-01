@@ -23,7 +23,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         public static readonly Dictionary<string, Dictionary<string, float>> BuiltInLooks = new Dictionary<string, Dictionary<string, float>>();
 
         /// <summary>A physics preset leaves these alone: pouring on or off, and what a shader preset holds.</summary>
-        private static bool Physics(ParamDef p) => p.Id != Pm.Emitting && p.Id != Pm.Kind && p.Group != "Colour" && p.Group != "Shader" && p.Group != "Puddle" && p.Group != "Waves" && p.Group != "Ocean" && p.Group != "Fill shape" && p.Group != "Rain power" && p.Group != "Rain colour" && p.Group != "Foam look";
+        private static bool Physics(ParamDef p) => p.Id != Pm.Emitting && p.Id != Pm.Kind && p.Group != "Colour" && p.Group != "Shader" && p.Group != "Puddle" && p.Group != "Waves" && p.Group != "Ocean" && p.Group != "Fill shape" && p.Group != "Balloon skin" && p.Group != "Rain power" && p.Group != "Rain colour" && p.Group != "Foam look";
 
         private static bool IsColour(string key) => key == "ColR" || key == "ColG" || key == "ColB" || key == "Clear";
 
@@ -246,6 +246,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             { "Sphere", new[] { 9.94f, 1.5f, 8.47f, 9.97f, 9.24f, 5.41f, 2f, 0f, 0.5f } },
             { "Bottle", new[] { 17f, 2.2f, 2.8f, 7f, 7.5f, 7.5f, 0.25f, 0f, 0.5f } },
             { "Flask", new[] { 14f, 2.4f, 2.4f, 4f, 9f, 11f, 0.2f, 0f, 0.5f } },
+            // 1.0.4: a slim neck that curves in, and a round heavy end
+            { "Teardrop", new[] { 13f, 1.8f, 2.4f, 4.1f, 8.2f, 8.8f, 1f, 0f, 0.5f } },
             { "Glass", new[] { 11f, 7f, 6.8f, 6.5f, 6.2f, 5.8f, 0.15f, 0f, 0.5f } },
         };
 
@@ -256,6 +258,21 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             var to = new[] { Pm.FsLength, Pm.FsW0, Pm.FsW1, Pm.FsW2, Pm.FsW3, Pm.FsW4, Pm.FsRound, Pm.FsStretch, Pm.FsWobble };
             for (int i = 0; i < to.Length; i++) e.P[(int)to[i]] = v[i];
             e.P[(int)Pm.FsBend] = e.P[(int)Pm.FsHang] = 0f;
+        }
+
+        /// <summary>1.0.4: a balloon like a teardrop that goo is pumped into push by push, and that hangs and swings.</summary>
+        public static void PutBalloon(Emitter e)
+        {
+            PutShape("Teardrop", e);
+            var v = new object[]
+            {
+                Pm.BsOn, 1f, Pm.BsR, 1f, Pm.BsG, 0.45f, Pm.BsB, 0.62f, Pm.BsSee, 0.7f, Pm.BsEdge, 0.8f, Pm.BsShine, 0.55f, Pm.BsThin, 0.4f, Pm.BsSwells, 3.4f,
+                Pm.BsSag, 0.15f, Pm.BsWeight, 0.5f, Pm.BsDraw, 0.5f, Pm.BsPush, 1.2f, Pm.BsBounce, 0.65f, Pm.BsSpeed, 1f, Pm.BsFirm, 0f, Pm.BsFollow, 0.6f, Pm.BsBob, 1f, Pm.BsNeck, 0.35f, Pm.BsHit, 1f, Pm.BsSoft, 0.75f,
+                Pm.FsLength, 11.5f, Pm.FsW0, 1.6f, Pm.FsW1, 2.1f, Pm.FsW2, 3.6f, Pm.FsW3, 7.2f, Pm.FsW4, 7.8f, Pm.FsStretch, 0.3f, Pm.FsWobble, 0.6f, Pm.FsDepth, 1f,
+                Pm.FlAmount, 85f, Pm.FlPulses, 8f, Pm.FlTime, 5.2f, Pm.FlSurge, 1f,
+                Pm.FlSwirl, 1f, Pm.FlWhirl, 0.6f, Pm.FlKeep, 0.4f
+            };
+            for (int i = 0; i < v.Length; i += 2) e.P[(int)(Pm)v[i]] = (float)v[i + 1];
         }
 
         public static void Put(string name, Emitter e)

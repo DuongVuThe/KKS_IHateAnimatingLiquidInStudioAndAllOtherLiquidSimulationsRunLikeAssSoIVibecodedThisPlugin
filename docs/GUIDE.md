@@ -10,7 +10,7 @@ Pictures and clips on this page were made in Koikatsu Studio. Koikatsu Sunshine 
 
 **What you can make**
 
-4. [Pour, squirt, burst, fade burst](#4-pour-squirt-burst-fade-burst), and [fill an unseen ball or bottle](#fill-an-unseen-ball-or-bottle)
+4. [Pour, squirt, burst, fade burst](#4-pour-squirt-burst-fade-burst), [fill an unseen ball or bottle](#fill-an-unseen-ball-or-bottle), and [a balloon](#a-balloon)
 5. [Strings](#5-strings)
 6. [Painting by hand](#6-painting-by-hand)
 7. [Rain](#7-rain)
@@ -171,7 +171,7 @@ To keep your own settings, type a name under **YOURS** and press **Save new**.
 
 1. Make a source on a folder. The opening of the shape is at the source, and the shape points where the source aims. For a ball above its opening, turn **Aim up/down** until it points up.
 2. On the **Shooting** page open the **FILL SHAPE** section. A dotted line shows the shape. You see it only while this section is open, and never in pictures or videos.
-3. Click **Sphere**, **Bottle**, **Flask** or **Glass**, and change the shape with the sliders.
+3. Click **Sphere**, **Bottle**, **Flask**, **Teardrop** or **Glass**, and change the shape with the sliders.
 4. Press **FILL**. Press it again for more.
 
 ![The sections FILL and FILL SHAPE](media/w_fill.png)
@@ -199,6 +199,15 @@ The clips use the look **Folded cream** (**Look** page). It shows the folds best
 
 ![Left: these four sliders at 0. Right: as they are set at the start. Half speed](media/fillstream.gif)
 
+**Swirls** (also in **FILL**)
+
+- **Swirl** makes whirls in the goo, side by side, turning against each other. The pump, swinging and dents stir them up. 0 = none.
+- **Swirl size** goes from many small whirls (0) to a few big ones (1).
+- **Keeps swirling** is how much it goes on by itself. At 0 it calms down soon after the last push. Above 0 the goo never rests, which costs a little time in every frame.
+- **Thickness** also sets how fast they turn: thin goo makes quick, tight spirals, thick goo slow, broad curls.
+
+![Thickness 0.3, 0.8 and 1](media/balloonthick.gif)
+
 **The shape** (section **FILL SHAPE**)
 
 - **Size** makes all of it bigger or smaller, and the goo in it too, as if you scale an item. 1 = the size the other sliders say.
@@ -212,6 +221,42 @@ The clips use the look **Folded cream** (**Look** page). It shows the folds best
 - **Draw over everything** shows the goo even when something is in front of it.
 
 ![A bottle squeezed with keys: the goo is pushed up, and part of it stays on the wall when the bottle is let go](media/fillsqueeze.gif)
+
+### A balloon
+
+The section **BALLOON SKIN** on the **Shooting** page puts a see-through skin around the shape. The skin grows with the goo in it, hangs from its neck and moves with every push of the pump.
+
+![A balloon that hangs, and one that comes to lie on a box](media/balloon.gif)
+
+1. Click **Balloon** in **BALLOON SKIN**. It sets the sliders of **FILL**, **FILL SHAPE** and **BALLOON SKIN**. **No skin** takes the skin off again.
+2. Press **FILL**. **Pulses** and **Duration** in **FILL** say how often it is pumped and how long it takes.
+3. Change the sliders. All of them can have Timeline keys.
+
+![The section BALLOON SKIN](media/w_balloon.png)
+
+**How it looks**
+
+- **Skin colour**, **See-through**, **Edge** (how dense it is at the outline) and **Shine**. **Thins out** is how much paler it gets when it is stretched.
+- **Swells** is how many times bigger it is when it is full.
+
+**How it moves**
+
+- **Goo weight** is how heavy the goo is. The heavier it is, the further the balloon hangs down, the longer its neck gets, the slower it swings, and the flatter and wider it lies on things. 0 = as if filled with air, 1 = very heavy.
+- **Sag** is how far it tips over at its neck. **Neck** is how much of its length bends, and **Neck stretch** how much the weight draws the neck out.
+- **Pump push** is how hard each push throws it forward. **Bounce** is how long it goes on swinging, and **Swing speed** how quickly.
+- **Firm when full** makes it straighter and stiffer as it fills.
+- **Follows the item** throws it about when its item moves. **Bobs by itself** keeps it swinging a little all the time.
+
+![Heavy goo on the left, light goo on the right](media/balloonweight.gif)
+
+**What it touches**
+
+- Switch on **Collision**. Then the meshes ticked on the **Surfaces** page, the floor and Plane Collider planes dent it, and it lies down on them. **Softness** is how deep the dents get.
+- The balloon is flat and faces the camera, so things dent it where they cross that flat piece. Pressing on it straight from the front shows nothing, and looking straight along its opening shows it narrow.
+- It doesn't push things away, and two balloons don't dent each other.
+- Something that goes through it very fast can slip inside for a moment.
+
+### Loop a fill
 
 A shape that gets fuller in every loop can't loop by itself. Switch on **Clear at loop start** on the **Timeline** page, or start with a full shape and an open **Opening**.
 
@@ -428,11 +473,11 @@ Goo is drawn over everything see-through, so it shows in front of a glass that i
 
 ![Goo behind glass with Last and with 3000](media/order.png)
 
-### Goo in mirrors
+### Goo in mirrors and on monitors
 
-Goo shows in Studio's mirror items by itself. To switch that off, set **GooInMirrors** to off in the plugin settings.
+Goo shows in Studio's mirror items by itself, and in the picture of camera items (a camera with its monitor, a smartphone). FILL turns its flat side to each of them, so it isn't seen from its edge. Every mirror and camera that has goo in view takes a little longer to draw. To switch it off, set **GooInMirrors** or **GooInScreens** to off in the plugin settings.
 
-It doesn't show in reflections that work another way: shiny floors made by a screen effect, and reflection probes. Goo with an item's material can look wrong in a mirror, because it is shaped for the main camera.
+It doesn't show in reflections that work another way: shiny floors made by a screen effect, and reflection probes. Goo with an item's material can look wrong in a mirror or on a monitor, because it is shaped for the main camera.
 
 ### Goo with any shader
 
@@ -522,7 +567,7 @@ Your own presets are kept in `BepInEx/config`, in `StringGoo.presets.txt` and `S
 | Goo comes out the wrong way | Click the **-Y** button on the **Source** page |
 | Goo lands in the air, or under the floor | Set **Floor height** on the **Surfaces** page |
 | A puddle on an item can't be seen | Raise **Draw order** on the **Puddle** page |
-| Goo doesn't show in a reflection | It shows in mirror items and in puddles with **Mirror the scene**, not in shiny floors made by a screen effect |
+| Goo doesn't show in a reflection | It shows in mirror items and in puddles with **Mirror the scene**, not in shiny floors made by a screen effect. Check that **GooInMirrors** is on in the plugin settings |
 | A shortcut does nothing | You are still typing in a box: press **Enter**. Or it has no key yet |
 | Goo shows in front of glass | Set **DRAW ORDER** to 3000 on the **Look** page |
 | Old goo disappears | The source reached **Max blobs** (Speed page), or goo reached its **Lifetime** (Shooting page) |

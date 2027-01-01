@@ -814,6 +814,18 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 GUILayout.EndHorizontal();
                 Rows(e, "Fill");
             }
+            FillShapeFold(e);
+            _foldGroup = "Balloon skin";
+            if (!GooUI.Fold("BALLOON SKIN", "A see-through skin round the shape of FILL, as if goo is pumped into a balloon: it swells with the goo, hangs from its neck, is thrown forward by each push, and is dented by what it touches. FILL's Pulses and Duration say how often it is pumped.", _resetIt)) return;
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button(C("Balloon", "Puts the sliders of FILL, FILL SHAPE and this section to a balloon like a teardrop that is pumped up push by push"))) { GooPresets.PutBalloon(e); _status = "Balloon on " + e.Name + ". Press FILL to pump it up."; }
+            if (GUILayout.Button(C("No skin", "Switches the skin off, and all that makes it swing, swell and dent"))) { foreach (var p in new[] { Pm.BsOn, Pm.BsSwells, Pm.BsSag, Pm.BsWeight, Pm.BsPush, Pm.BsFollow, Pm.BsBob, Pm.BsHit }) e.P[(int)p] = Params.All[(int)p].Default; _status = "No skin on " + e.Name + "."; }
+            GUILayout.EndHorizontal();
+            Rows(e, "Balloon skin");
+        }
+
+        private void FillShapeFold(Emitter e)
+        {
             _foldGroup = "Fill shape";
             if (!GooUI.Fold("FILL SHAPE", "The shape FILL pumps goo into. Its opening is at the source, and it points where the source aims. Every slider can be keyed, and the goo is pushed along. The dotted line shows the shape while this section is open; it is not in screenshots or videos.", _resetIt)) return;
             _shapeSeen = Time.frameCount;
@@ -1564,7 +1576,8 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             { "Drops look", new[] { Pm.DropLook, Pm.DropStretch, Pm.DropAlpha, Pm.RainStreak, Pm.TrailWidth, Pm.TrailAlpha, Pm.RainR, Pm.RainG, Pm.RainB, Pm.RainBright, Pm.RainLight } },
             { "Splash look", new[] { Pm.SprSize, Pm.SprHeight, Pm.SprCrown, Pm.SprVary, Pm.SprAlpha, Pm.SprR, Pm.SprG, Pm.SprB, Pm.SprBright, Pm.SprLight } },
             { "Wet look", new[] { Pm.WetSize, Pm.WetVary, Pm.WetAlpha, Pm.WetDark, Pm.WetSkinDark, Pm.WetShine, Pm.WetR, Pm.WetG, Pm.WetB } },
-            { "Fill", new[] { Pm.FlAmount, Pm.FlSpeed, Pm.FlTime, Pm.FlPulses, Pm.FlJet, Pm.FlThick, Pm.FlCling, Pm.FlFirst, Pm.FlSurge, Pm.FlRag, Pm.FlSplash, Pm.FlThreads, Pm.FlAim, Pm.FlLayer, Pm.FlGravity, Pm.FlGravTurn, Pm.FlGravOwn, Pm.FlFolds, Pm.FlTones, Pm.FlDetail } },
+            { "Fill", new[] { Pm.FlAmount, Pm.FlSpeed, Pm.FlTime, Pm.FlPulses, Pm.FlJet, Pm.FlThick, Pm.FlCling, Pm.FlFirst, Pm.FlSurge, Pm.FlRag, Pm.FlSplash, Pm.FlThreads, Pm.FlAim, Pm.FlLayer, Pm.FlGravity, Pm.FlGravTurn, Pm.FlGravOwn, Pm.FlFolds, Pm.FlTones, Pm.FlSwirl, Pm.FlWhirl, Pm.FlKeep, Pm.FlDetail } },
+            { "Balloon skin", new[] { Pm.BsOn, Pm.BsR, Pm.BsG, Pm.BsB, Pm.BsSee, Pm.BsEdge, Pm.BsShine, Pm.BsThin, Pm.BsSwells, Pm.BsWeight, Pm.BsSag, Pm.BsNeck, Pm.BsDraw, Pm.BsPush, Pm.BsBounce, Pm.BsSpeed, Pm.BsFirm, Pm.BsFollow, Pm.BsBob, Pm.BsHit, Pm.BsSoft } },
             { "Fill shape", new[] { Pm.FsSize, Pm.FsLength, Pm.FsW0, Pm.FsW1, Pm.FsW2, Pm.FsW3, Pm.FsW4, Pm.FsRound, Pm.FsBend, Pm.FsHang, Pm.FsOpen, Pm.FsStretch, Pm.FsWobble, Pm.FsSlosh, Pm.FsFace, Pm.FsOver, Pm.FsDepth } },
             { "Foam look", new[] { Pm.BbGoo, Pm.BbFill, Pm.BbRim, Pm.BbGlint, Pm.BbContour } },
             { "Waves", new[] { Pm.WaveSpeed, Pm.RippleFade, Pm.RippleStrength, Pm.RippleHeight, Pm.PudFoam, Pm.PudSplash, Pm.PudSplashV, Pm.PudSplashSize, Pm.IdleWaves, Pm.IdleSize } },
@@ -1582,7 +1595,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         }
 
         /// <summary>0.12.0: a tint's three rows start with a patch of it.</summary>
-        private static string TintTitle(Pm id) => id == Pm.RainR ? "Rain colour" : id == Pm.SprR ? "Splash colour" : id == Pm.WetR ? "Wet colour" : null;
+        private static string TintTitle(Pm id) => id == Pm.RainR ? "Rain colour" : id == Pm.SprR ? "Splash colour" : id == Pm.WetR ? "Wet colour" : id == Pm.BsR ? "Skin colour" : null;
 
         private static readonly string[] SeaTips = { "Low, soft waves with hardly any foam", "High waves with whitecaps", "Very high, steep waves, white all over", "Waves that roll in, break and run up a beach on the item's front side (makes it a rectangle that lies on a floor)", "Clear, shallow turquoise water with gentle waves: the bottom is seen" };
 
