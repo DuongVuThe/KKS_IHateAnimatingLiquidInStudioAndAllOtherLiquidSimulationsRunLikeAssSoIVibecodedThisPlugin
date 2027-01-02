@@ -84,6 +84,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
         public bool Jet;                            // of a stream on its way through the air (0.20.2)
         public float Hold;                          // seconds it cannot snap yet
         public float Over;                          // lying: seconds it has been too long or too thin
+        public float Long;                          // lying: seconds it has been long enough to be divided (1.0.5)
     }
 
     /// <summary>
@@ -1172,6 +1173,15 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 // a string without physics is a drawn curve, and its blobs cost next to nothing: enough of them to be round
                 // (while it still comes into its shape its steps are uneven, and dividing them would go on and on)
                 if (a.Shaped || b.Shaped) most = 0.007f;
+                // 1.0.5: near the source's limit every blob for a lying string is taken from another one. Skin is stretched with
+                // every movement and back again: only a string that stays too long gets a blob, and only one with goo in it
+                bool lying = a.St == Ns.Stuck && b.St == Ns.Stuck && !a.Shaped && !b.Shaped && Room(a.Em) <= Mathf.Max(8, Cap(a.Em) / 10);
+                if (lying)
+                {
+                    if (len <= 1.5f * most) { l.Long = 0f; continue; }
+                    l.Long += dt;
+                    if (l.Long < LongFor || Giving(l.A) + Giving(l.B) < 1e-11f) continue;
+                }
                 if (len > most && a.St != Ns.Dead && b.St != Ns.Dead)
                 {
                     if (Room(a.Em) > 8) Split(i, len);
@@ -1183,7 +1193,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                         // a thread in the air is drawn round with few blobs, and takes none from what lies; but it is
                         // never left as one straight line, however long
                         bool air = a.St != Ns.Stuck || b.St != Ns.Stuck;
-                        if (air ? len < 4f * most || Room(a.Em) <= -Cap(a.Em) / 10 : !Join(Mathf.Min(0.75f * len, 1.6f * most))) continue;
+                        if (air ? len < 4f * most || Room(a.Em) <= -Cap(a.Em) / 10 : !Join(Mathf.Min(0.75f * len, 1.2f * most))) continue;      // (not so long that it is divided again at once)
                         _reserve = true;
                         if (L[i].Alive && N[L[i].A].St != Ns.Dead && N[L[i].B].St != Ns.Dead) Split(i, len);
                         _reserve = false;
@@ -1215,11 +1225,14 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             }
         }
 
+        /// <summary>What blob i gives to one put between it and the next.</summary>
+        private float Giving(int i) => N[i].Deg <= 2 ? 0.34f * N[i].Vol : Mathf.Min(0.45f * N[i].Vol, N[i].Vol / (N[i].Deg + 1) * 0.66f);
+        private const float LongFor = 0.5f;          // seconds a lying string stays too long before it gets a blob, near the limit
+
         private void Split(int i, float len)
         {
             int ia = L[i].A, ib = L[i].B;
-            float va = N[ia].Vol / (N[ia].Deg + 1), vb = N[ib].Vol / (N[ib].Deg + 1);
-            float ta = N[ia].Deg <= 2 ? 0.34f * N[ia].Vol : Mathf.Min(0.45f * N[ia].Vol, va * 0.66f), tb = N[ib].Deg <= 2 ? 0.34f * N[ib].Vol : Mathf.Min(0.45f * N[ib].Vol, vb * 0.66f);
+            float ta = Giving(ia), tb = Giving(ib);
             float take = ta + tb;
             if (take < 1e-11f) return;
             int em = N[ia].Em;

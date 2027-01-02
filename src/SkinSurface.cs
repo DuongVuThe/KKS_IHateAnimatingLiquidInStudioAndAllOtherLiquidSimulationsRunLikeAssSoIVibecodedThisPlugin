@@ -1140,7 +1140,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
 
         // how far the end of the last frame moved each bone (skinned), or the whole mesh (rigid)
         private Matrix4x4[] _raw, _lag;
-        private bool[] _lags;
+        private bool[] _lags, _flat;               // moved at all; pressed flat: _lag is what to add, not what to turn by
         private bool _anyLag;
         private int _lagFrame = -10, _rawFrame = -10;
         private Vector3 _rawPos, _lagPos;
@@ -1198,7 +1198,7 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             bool skin = Shapes(ref sum) && _canSkin;
             if (_bones == null) _bones = _smr.bones;
             var w2l = Matrix4x4.TRS(Pos, Rot, Vector3.one).inverse;
-            if (_skin == null || _skin.Length != _bones.Length) { _skin = new Matrix4x4[_bones.Length]; _raw = new Matrix4x4[_bones.Length]; _lag = new Matrix4x4[_bones.Length]; _lags = new bool[_bones.Length]; ForgetMoved(); }
+            if (_skin == null || _skin.Length != _bones.Length) { _skin = new Matrix4x4[_bones.Length]; _raw = new Matrix4x4[_bones.Length]; _lag = new Matrix4x4[_bones.Length]; _lags = new bool[_bones.Length]; _flat = new bool[_bones.Length]; ForgetMoved(); }
             Used();
             bool ahead = !late && _anyLag && _lagFrame == Time.frameCount - 1, learn = late && _rawFrame == Time.frameCount, any = false;
             // only the bones that move a point of it: a piece of clothing lists the whole body's
@@ -1210,16 +1210,18 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
                 Matrix4x4 x;
                 Times(ref w2l, ref l2w, out x);
                 if (_bind != null && i < _bind.Length) { l2w = x; Times(ref l2w, ref _bind[i], out x); }
-                if (!late) { _raw[i] = x; if (ahead && _lags[i]) x = _lag[i] * x; }
+                if (!late) { _raw[i] = x; if (ahead && _lags[i]) { if (_flat[i]) Plus(ref x, ref _lag[i]); else x = _lag[i] * x; } }
                 else if (learn)
                 {
                     _lags[i] = Apart(ref x, ref _raw[i]);
                     if (_lags[i])
                     {
-                        // a bone scaled to nothing has no way back
-                        float det = _raw[i].determinant;
-                        if (Mathf.Abs(det) < 1e-9f) _lags[i] = false;
-                        else { _lag[i] = x * _raw[i].inverse; any = true; }
+                        // 1.0.5: a bone pressed flat (the breasts of a flat chest) has no way back: its inverse is rounding
+                        // noise, and threw the goo on it metres away. Only how far it was shifted is kept then
+                        _flat[i] = Flat(ref _raw[i]);
+                        if (_flat[i]) { _lag[i] = x; Minus(ref _lag[i], ref _raw[i]); }
+                        else _lag[i] = x * _raw[i].inverse;
+                        any = true;
                     }
                 }
                 _skin[i] = x;
@@ -1253,6 +1255,29 @@ namespace IHateAnimatingLiquidInStudioAndAllOtherLiquidSimulationsRunLikeAssSoIV
             r.m22 = a.m20 * b.m02 + a.m21 * b.m12 + a.m22 * b.m22;
             r.m23 = a.m20 * b.m03 + a.m21 * b.m13 + a.m22 * b.m23 + a.m23;
             r.m30 = 0f; r.m31 = 0f; r.m32 = 0f; r.m33 = 1f;
+        }
+
+        /// <summary>Its three axes lie (nearly) in one plane, or one of them is nothing: it cannot be undone.</summary>
+        private static bool Flat(ref Matrix4x4 m)
+        {
+            float x = m.m00 * m.m00 + m.m10 * m.m10 + m.m20 * m.m20, y = m.m01 * m.m01 + m.m11 * m.m11 + m.m21 * m.m21, z = m.m02 * m.m02 + m.m12 * m.m12 + m.m22 * m.m22;
+            float det = m.m00 * (m.m11 * m.m22 - m.m12 * m.m21) - m.m01 * (m.m10 * m.m22 - m.m12 * m.m20) + m.m02 * (m.m10 * m.m21 - m.m11 * m.m20);
+            float most = Mathf.Max(x, Mathf.Max(y, z));
+            return Mathf.Abs(det) <= 0.01f * most * Mathf.Sqrt(most);
+        }
+
+        private static void Plus(ref Matrix4x4 a, ref Matrix4x4 b)
+        {
+            a.m00 += b.m00; a.m01 += b.m01; a.m02 += b.m02; a.m03 += b.m03;
+            a.m10 += b.m10; a.m11 += b.m11; a.m12 += b.m12; a.m13 += b.m13;
+            a.m20 += b.m20; a.m21 += b.m21; a.m22 += b.m22; a.m23 += b.m23;
+        }
+
+        private static void Minus(ref Matrix4x4 a, ref Matrix4x4 b)
+        {
+            a.m00 -= b.m00; a.m01 -= b.m01; a.m02 -= b.m02; a.m03 -= b.m03;
+            a.m10 -= b.m10; a.m11 -= b.m11; a.m12 -= b.m12; a.m13 -= b.m13;
+            a.m20 -= b.m20; a.m21 -= b.m21; a.m22 -= b.m22; a.m23 -= b.m23;
         }
 
         private static bool Apart(ref Matrix4x4 a, ref Matrix4x4 b)
